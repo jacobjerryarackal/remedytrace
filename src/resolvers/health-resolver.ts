@@ -6,8 +6,11 @@ const resolver = new Resolver();
 
 resolver.define<Record<string, never>, FoundationStatusResponse>(
   'getFoundationStatus',
-  async (): Promise<FoundationStatusResponse> => {
+  async ({ context }): Promise<FoundationStatusResponse> => {
     try {
+      console.info('getFoundationStatus invoked', {
+        extensionType: context?.extension?.type ?? 'unknown',
+      });
       const data = createFoundationStatus('RemedyTrace');
       return { data };
     } catch (error) {
