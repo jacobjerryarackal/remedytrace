@@ -1,0 +1,25 @@
+app:
+  # Placeholder app.id until a Developer Space is created and `forge register` is run.
+  id: 'ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000'
+  runtime:
+    name: nodejs24.x
+
+modules:
+  jira:globalPage:
+    - key: remedytrace-global-page
+      resource: main
+      render: native
+      resolver:
+        function: health-resolver
+      title: RemedyTrace
+
+  function:
+    - key: health-resolver
+      handler: index.handler
+
+resources:
+  - key: main
+    path: src/frontend/index.tsx
+
+permissions:
+  scopes: []

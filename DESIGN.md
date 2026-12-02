@@ -3,7 +3,7 @@
 Read this before ANY UI work. Goal: RemedyTrace should look like a native part of Jira, built by a careful product team. It must not look like a generic AI-generated dashboard.
 
 ## 1. Principles
-1. **Native first.** Use Forge UI Kit components so the app inherits Atlassian's look. Use Custom UI only if a screen truly cannot be built otherwise (for example one custom chart), and then use Atlassian Design System tokens, never hard-coded colors.
+1. **Native first.** Use Forge UI Kit (`@forge/react`) components exclusively so the app inherits Atlassian's look and stays lightweight. Do not use Next.js, Vite, Tailwind CSS, or shadcn/ui.
 2. **Evidence before decoration.** Every score, tier and warning is followed by the reason in plain words.
 3. **One job per screen.** Issue panel = "have we seen this, and what is unfinished?" Dashboard = "what unfinished fixes are risky?"
 4. **Calm and dense.** Real information, tight layout, no empty hero sections.
@@ -40,7 +40,7 @@ Order, top to bottom:
 Empty: "No strong match found. Compared with 25 past incidents on checkout-api." + shown evidence.
 Loading: Spinner with "Checking incident history". Error: SectionMessage with a retry button.
 
-### 5.2 Dashboard (project/global page)
+### 5.2 Dashboard (`jira:globalPage`)
 1. Heading + one line: what this page shows.
 2. Three plain counts: Open corrective actions | Overdue | Services with repeat incidents. Each count links to its filter.
 3. DynamicTable: action, service, owner, days open, related incidents (count, linked), status. Default sort: most related later incidents first. Rows expand to show evidence.
