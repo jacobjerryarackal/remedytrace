@@ -1,6 +1,5 @@
 app:
-  # Placeholder app.id until a Developer Space is created and `forge register` is run.
-  id: 'ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000'
+  id: ari:cloud:ecosystem::app/687cc33d-db4b-4248-87f0-9b91191d3b62
   runtime:
     name: nodejs24.x
 
