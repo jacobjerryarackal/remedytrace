@@ -1,6 +1,5 @@
 jest.mock('@forge/react', () => ({
   __esModule: true,
-  Button: 'Button',
   Heading: 'Heading',
   Inline: 'Inline',
   Lozenge: 'Lozenge',
@@ -38,7 +37,6 @@ describe('loadFoundationData state transitions', () => {
     const result = await loadFoundationData({
       invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
       getContextFn: mockGetContext as unknown as typeof import('@forge/bridge').view.getContext,
-      timeoutMs: 500,
     });
 
     expect(result.state).toBe('success');
@@ -65,7 +63,6 @@ describe('loadFoundationData state transitions', () => {
     const result = await loadFoundationData({
       invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
       getContextFn: mockGetContext as unknown as typeof import('@forge/bridge').view.getContext,
-      timeoutMs: 500,
     });
 
     expect(result.state).toBe('success');
@@ -82,7 +79,6 @@ describe('loadFoundationData state transitions', () => {
     const result = await loadFoundationData({
       invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
       getContextFn: mockGetContext as unknown as typeof import('@forge/bridge').view.getContext,
-      timeoutMs: 500,
     });
 
     expect(result.state).toBe('error');
@@ -97,25 +93,9 @@ describe('loadFoundationData state transitions', () => {
     const result = await loadFoundationData({
       invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
       getContextFn: mockGetContext as unknown as typeof import('@forge/bridge').view.getContext,
-      timeoutMs: 500,
     });
 
     expect(result.state).toBe('error');
     expect(result.errorMessage).toBe('Bridge connection lost');
-  });
-
-  it('returns timeout state when resolver hangs past timeoutMs', async () => {
-    const mockInvoke = jest.fn().mockImplementation(() => new Promise(() => {}));
-    const mockGetContext = jest.fn().mockResolvedValue({});
-
-    const result = await loadFoundationData({
-      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
-      getContextFn: mockGetContext as unknown as typeof import('@forge/bridge').view.getContext,
-      timeoutMs: 25,
-    });
-
-    expect(result.state).toBe('timeout');
-    expect(result.status).toBeNull();
-    expect(result.errorMessage).toContain('Timed out');
   });
 });

@@ -11,7 +11,7 @@ jest.mock('@forge/resolver', () => {
 
 import * as healthCore from '../src/core/health';
 import '../src/resolvers/health-resolver';
-import type { FoundationStatusResponse } from '../src/core/types';
+import type { FoundationStatusResponse, IssuePanelContextResponse } from '../src/core/types';
 
 describe('health resolver', () => {
   it('registers getFoundationStatus and returns serializable core metadata', async () => {
@@ -53,6 +53,37 @@ describe('health resolver', () => {
 
     spy.mockRestore();
     errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
+  it('registers getIssuePanelContext and returns the issue key it receives', async () => {
+    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const fn = mockDefinitions.get('getIssuePanelContext');
+    expect(fn).toBeDefined();
+
+    const response = (await fn!({
+      payload: { issueKey: 'REM-42' },
+      context: { extension: { type: 'jira:issuePanel' } },
+    })) as IssuePanelContextResponse;
+
+    expect(response.error).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+    expect(response.data).toEqual({ issueKey: 'REM-42' });
+    expect(infoSpy).toHaveBeenCalled();
+    infoSpy.mockRestore();
+  });
+
+  it('returns error payload when getIssuePanelContext receives no issue key', async () => {
+    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const fn = mockDefinitions.get('getIssuePanelContext');
+
+    const response = (await fn!({
+      payload: { issueKey: '   ' },
+      context: { extension: { type: 'jira:issuePanel' } },
+    })) as IssuePanelContextResponse;
+
+    expect(response.data).toBeUndefined();
+    expect(response.error).toBe('Jira issue key is missing from request payload.');
     infoSpy.mockRestore();
   });
 });

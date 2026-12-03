@@ -13,3 +13,16 @@ export interface FoundationStatusResponse {
   data?: FoundationStatus;
   error?: string;
 }
+
+export interface IssuePanelContextPayload {
+  issueKey?: string;
+}
+
+export interface IssuePanelContextData {
+  issueKey: string;
+}
+
+export interface IssuePanelContextResponse {
+  data?: IssuePanelContextData;
+  error?: string;
+}

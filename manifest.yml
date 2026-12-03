@@ -12,6 +12,15 @@ modules:
         function: health-resolver
       title: RemedyTrace
 
+  jira:issuePanel:
+    - key: remedytrace-issue-panel
+      resource: issue-panel
+      render: native
+      resolver:
+        function: health-resolver
+      title: RemedyTrace
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
   function:
     - key: health-resolver
       handler: index.handler
@@ -19,6 +28,8 @@ modules:
 resources:
   - key: main
     path: src/frontend/index.tsx
+  - key: issue-panel
+    path: src/frontend/issue-panel.tsx
 
 permissions:
   scopes: []
