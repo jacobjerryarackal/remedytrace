@@ -32,4 +32,5 @@ resources:
     path: src/frontend/issue-panel.tsx
 
 permissions:
-  scopes: []
+  scopes:
+    - read:jira-work

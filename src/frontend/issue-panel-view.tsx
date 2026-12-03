@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Heading,
   Inline,
   Lozenge,
   SectionMessage,
@@ -138,10 +137,6 @@ export const IssuePanelPage = ({
 
   return (
     <Stack space="space.150">
-      <Heading as="h3" size="medium">
-        RemedyTrace
-      </Heading>
-
       {viewState === 'loading' && (
         <Inline space="space.100" alignBlock="center">
           <Spinner size="medium" label="Loading issue context" />

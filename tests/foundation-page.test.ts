@@ -1,6 +1,5 @@
 jest.mock('@forge/react', () => ({
   __esModule: true,
-  Heading: 'Heading',
   Inline: 'Inline',
   Lozenge: 'Lozenge',
   SectionMessage: 'SectionMessage',
@@ -15,8 +14,12 @@ jest.mock('@forge/bridge', () => ({
   view: { getContext: jest.fn() },
 }));
 
-import { loadFoundationData } from '../src/frontend/foundation-page';
-import type { FoundationStatusResponse } from '../src/core/types';
+import {
+  formatLoadedIssuesLabel,
+  loadFoundationData,
+  loadJiraSearchProof,
+} from '../src/frontend/foundation-page';
+import type { FoundationStatusResponse, JiraSearchProofResponse } from '../src/core/types';
 
 describe('loadFoundationData state transitions', () => {
   it('returns success state when resolver returns status data', async () => {
@@ -97,5 +100,53 @@ describe('loadFoundationData state transitions', () => {
 
     expect(result.state).toBe('error');
     expect(result.errorMessage).toBe('Bridge connection lost');
+  });
+});
+
+describe('loadJiraSearchProof and loaded label formatting', () => {
+  it('formats loaded count labels without implying total count', () => {
+    expect(formatLoadedIssuesLabel({ loadedCount: 0, limitReached: false })).toBe('0 issues loaded');
+    expect(formatLoadedIssuesLabel({ loadedCount: 14, limitReached: false })).toBe('14 issues loaded');
+    expect(formatLoadedIssuesLabel({ loadedCount: 40, limitReached: true })).toBe(
+      '40 issues loaded (limit reached)',
+    );
+  });
+
+  it('loads search proof issues and handles empty or error responses', async () => {
+    const successInvoke = jest.fn().mockResolvedValue({
+      data: {
+        loadedCount: 2,
+        limitReached: false,
+        pagesFetched: 1,
+        jql: 'created >= -365d ORDER BY created DESC',
+        previewIssues: [
+          {
+            id: '1',
+            key: 'MOBL-57',
+            summary: 'Example issue',
+            status: 'Open',
+            issueType: 'Task',
+            labels: [],
+            components: [],
+            created: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+      },
+    } satisfies JiraSearchProofResponse);
+
+    const successResult = await loadJiraSearchProof({
+      invokeFn: successInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(successResult.state).toBe('success');
+    expect(successResult.searchResult?.loadedCount).toBe(2);
+
+    const errorInvoke = jest.fn().mockResolvedValue({
+      error: 'Jira search failed (HTTP 400): Unbounded JQL',
+    } satisfies JiraSearchProofResponse);
+    const errorResult = await loadJiraSearchProof({
+      invokeFn: errorInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(errorResult.state).toBe('error');
+    expect(errorResult.errorMessage).toContain('HTTP 400');
   });
 });

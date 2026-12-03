@@ -26,3 +26,34 @@ export interface IssuePanelContextResponse {
   data?: IssuePanelContextData;
   error?: string;
 }
+
+export interface JiraSearchRequestBody {
+  jql: string;
+  fields: string[];
+  maxResults: number;
+  nextPageToken?: string;
+}
+
+export interface JiraIssuePreview {
+  id: string;
+  key: string;
+  summary: string;
+  status: string | null;
+  issueType: string | null;
+  labels: string[];
+  components: string[];
+  created: string | null;
+}
+
+export interface JiraSearchProofResult {
+  loadedCount: number;
+  limitReached: boolean;
+  pagesFetched: number;
+  jql: string;
+  previewIssues: JiraIssuePreview[];
+}
+
+export interface JiraSearchProofResponse {
+  data?: JiraSearchProofResult;
+  error?: string;
+}

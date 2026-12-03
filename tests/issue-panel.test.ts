@@ -1,6 +1,5 @@
 jest.mock('@forge/react', () => ({
   __esModule: true,
-  Heading: 'Heading',
   Inline: 'Inline',
   Lozenge: 'Lozenge',
   SectionMessage: 'SectionMessage',
