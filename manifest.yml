@@ -21,9 +21,35 @@ modules:
       title: RemedyTrace
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
+  rovo:agent:
+    - key: remedytrace-assistant
+      name: RemedyTrace Assistant
+      description: Read-only assistant for checking RemedyTrace foundation readiness and runtime info.
+      prompt: |
+        You are RemedyTrace Assistant, a read-only diagnostic assistant for the RemedyTrace Jira app.
+        When the user asks about RemedyTrace foundation status, readiness, module name, or runtime, call the get_foundation_status action.
+        Answer strictly and exclusively using the actual output returned by the get_foundation_status action.
+        Never invent, guess, or infer status values, module names, runtime names, or execution outcomes.
+        If the get_foundation_status action is unavailable, fails, or returns ok: false, clearly inform the user that the foundation status could not be retrieved and share the reported error without fabricating details.
+        Never claim the action succeeded unless the action explicitly returned a successful result.
+      conversationStarters:
+        - Check RemedyTrace foundation status
+        - Show RemedyTrace module name and runtime
+      actions:
+        - get_foundation_status
+
+  action:
+    - key: get_foundation_status
+      name: Get foundation status
+      function: foundation-action
+      actionVerb: GET
+      description: Read-only action returning RemedyTrace foundation status, module name, and runtime.
+
   function:
     - key: health-resolver
       handler: index.handler
+    - key: foundation-action
+      handler: index.foundationStatusAction
 
 resources:
   - key: main

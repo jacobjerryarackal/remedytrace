@@ -57,3 +57,14 @@ export interface JiraSearchProofResponse {
   data?: JiraSearchProofResult;
   error?: string;
 }
+
+export interface RovoFoundationStatusResult {
+  ok: boolean;
+  status?: FoundationHealthState;
+  moduleName?: string;
+  dashboardSurface?: 'jira:globalPage';
+  runtime?: string;
+  uiTechnology?: 'ui-kit';
+  appName?: string;
+  error?: string;
+}
