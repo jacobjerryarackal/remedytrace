@@ -8,40 +8,36 @@
 
 ---
 
-## Phase 1: Day-1 Platform Spikes & Skeleton (Target: Dec 2–3, 2026)
+## Phase 1: Day-1 Platform Spikes & Skeleton — COMPLETED
 
-**Goal:** Prove every Forge runtime, Rovo, and Jira API assumption on a real demo site before writing product features.
+**Status:** Completed and verified on `feat/phase-1-foundation` (commit `fe3d16d`, development version `3.1.0` on `one-atlas-fgyy.atlassian.net`).
 
-1. **Environment Alignment:**
-   - Install/switch local Node.js to **Node 24.x LTS** (matching Forge `nodejs24.x` runtime and Forge CLI `16.0.0`).
-   - Run `forge site provision` to spin up a clean Atlassian developer demo site and confirm Rovo Chat availability.
-2. **Hello-World Forge App + Rovo Spike:**
-   - Scaffold Forge project in `d:\AI\remedytrace` (`manifest.yml` with `runtime: name: nodejs24.x`, UI Kit or approved frontend, `jira:issuePanel`, `jira:projectPage`, `rovo:agent`, `action`).
-   - Deploy (`forge deploy`) and install (`forge install --demo-site`).
-   - Verify:
-     - `jira:issuePanel` renders on an issue.
-     - `POST /rest/api/3/search/jql` works `asUser()` with `read:jira-work`.
-     - Hello-world `rovo:agent` appears in **Browse agents** inside Rovo Chat.
-   - Generate Developer Console `Sharing` install link and test installing on a second clean site/account.
-3. **Exit Criteria:** Working deployed skeleton, verified manifest (`forge lint` zero errors), verified `asUser()` Jira query, and verified Rovo Agent visibility.
+1. **Runtime & Environment Alignment:**
+   - Verified Node.js `24.x` (`nodejs24.x`) Forge runtime, UI Kit `@forge/react` native rendering, and Forge CLI `forge lint`.
+2. **Verified Forge Modules & Read-Only Jira Proof:**
+   - Implemented `jira:globalPage` (`remedytrace-global-page`), `jira:issuePanel` (`remedytrace-issue-panel`), and `rovo:agent` (`remedytrace-assistant`) with read-only action `get_foundation_status`.
+   - Verified `asUser()` pagination against `POST /rest/api/3/search/jql` with bounded JQL (`created >= -365d ORDER BY created DESC`), `read:jira-work` scope, and unit tests in `tests/jira-search.test.ts` and `tests/foundation-status.test.ts`.
+   - Verified global page, issue panel (`MOBL-57`), Rovo agent action, and Forge logs in development.
 
 ---
 
-## Phase 2: Deterministic Matching Core, Sample Data & Evaluation Harness (Target: Dec 4–7, 2026)
+## Phase 2: Deterministic Incident Intelligence Engine & Evaluation — COMPLETED
 
-**Goal:** Build and test all domain logic before building final UI (`SPEC.md` §16.2).
+**Status:** Completed on `feat/phase-2-incident-engine` (pure TypeScript core isolated under `src/core/incident-intelligence/`, zero Forge imports or external network/LLM calls).
 
-1. **Configuration & Types (`src/config.ts`, `src/domain/types.ts`):**
-   - Centralize issue type names, fallback labels (`incident`, `corrective-action`, `svc-<name>`), feature weights, confidence tier thresholds (`Strong`, `Possible`, `No strong match`), and overdue threshold (e.g., 30 days).
-2. **Pure Matching & Remediation Engine (`src/domain/`):**
-   - Text normalization, stopword removal, error-code/exception token boosting (`src/domain/text.ts`).
-   - Weighted similarity scoring: service/component match, shared labels, BM25/TF-IDF cosine similarity, and existing `issuelinks` (`src/domain/matcher.ts`).
-   - Plain-English evidence generator + corrective action status/overdue/owner correlator (`src/domain/remediation.ts`).
-   - Comprehensive unit test suite (all 6 repeat pairs rank top-2; 5 decoys never marked `Strong`; edge cases for empty/unassigned/completed fixes).
-3. **Deterministic Sample Corpus & Evaluation (`npm run eval`):**
-   - Build canonical 25-incident dataset (5 realistic services: `checkout-api`, `auth-service`, `payments-gateway`, `search-indexer`, `notifications`; 6 true repeat pairs; 5 lookalike decoys; 4 unfinished corrective actions incl. 1 unassigned and 1 aged 90+ days; 3 completed fixes).
-   - Implement `npm run eval` comparing keyword-only baseline vs RemedyTrace matcher (precision, recall, top-2 accuracy) and recording timed retrieval benchmarks.
-4. **Exit Criteria:** 100% unit tests passing + `npm run eval` producing verified real baseline vs RemedyTrace metrics.
+1. **Canonical Models, Configuration & Jira Adapter (`types.ts`, `config.ts`, `jira-adapter.ts`):**
+   - Defined `Incident`, `IncidentMetadata`, `IncidentEvidence`, `SimilarityResult`, `SimilarityExplanation`, `MatchingConfig`, `EvaluationCase`, and `EvaluationResult`.
+   - Built read-only `INCIDENT_JIRA_SEARCH_FIELDS` (adding `description` and `project` under existing `read:jira-work` scope) and recursive Atlassian Document Format (`extractAdfPlainText`) normalization.
+2. **Deterministic Matching & Explainability (`text.ts`, `matcher.ts`):**
+   - Implemented URL/whitespace normalization, generic operational boilerplate filtering, `COMPOUND_TECH_REGEX` identifier preservation, 11 `SYMPTOM_PATTERNS`, and corpus IDF + sublinear TF-IDF cosine scoring.
+   - Added weighted multi-signal fusion (`summary`, `description`, `components` + `svc-*` fallback, `technicalTerms`, `symptoms`, specific `labels`, `linkedIssueKeys`, `issueType` compatibility, mechanism-divergence penalty, `nonComponentContentEvidence` safety guard, and deterministic 4-level tie-breaking).
+3. **Golden Synthetic Dataset, Baseline & Evaluation CLI (`dataset.ts`, `baseline.ts`, `evaluator.ts`, `npm run eval`):**
+   - Built `remedytrace-synthetic-golden-v1` (25 clearly marked synthetic fixtures: 6 true repeat pairs, 5 lookalike decoys, and 8 unrelated/sparse/generic-vocabulary controls) with `toRuntimeIncident()` ground-truth isolation.
+   - Evaluated `Engine 2.0.0` vs `baseline-keyword-jaccard-1.0.0` (`Precision@1: 100.0% vs 33.3%`, `Recall: 100.0% vs 33.3%`, `FPR: 0.0%`, `Decoy False Positives: 0`).
+4. **Tests & Documentation:**
+   - Added Jest tests (`tests/core-isolation.test.ts`, `tests/incident-text.test.ts`, `tests/incident-jira-adapter.test.ts`, `tests/incident-matcher.test.ts`, `tests/incident-evaluation.test.ts`).
+   - Documented architecture, algorithm, dataset, and evaluation results in `docs/incident-intelligence/`.
+   - *Note:* Live Jira matching integration, corrective-action correlation, sample-data seeding, and UI wiring remain scoped for Phase 3.
 
 ---
 
