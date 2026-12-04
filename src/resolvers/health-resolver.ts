@@ -10,6 +10,8 @@ import {
   summarizeJiraSearchPages,
   type ParsedJiraSearchPage,
 } from '../core/jira-search';
+import { buildDemoWorkspaceSnapshot, createDemoReadDataSource } from '../core/demo-workspace';
+import { buildLiveWorkspaceSnapshot } from '../core/live-workspace-service';
 import {
   analyzeLiveJiraIssue,
   buildGlobalIncidentOverview,
@@ -23,6 +25,12 @@ import type {
   JiraSearchProofResponse,
   LiveIssueAnalysisResponse,
 } from '../core/types';
+import type { WorkspaceMode, WorkspaceResponse } from '../core/workspace-types';
+import {
+  executeFindSimilarIncidents,
+  executeGetLinkedCorrectiveActions,
+  executeSummarizeRemediationEvidence,
+} from '../actions/incident-actions';
 import {
   createAsUserJiraDataSource,
   formatJiraHttpError,
@@ -256,6 +264,83 @@ resolver.define<Record<string, never>, GlobalIncidentOverviewResponse>(
       const message = formatJiraHttpError(error);
       console.error('getGlobalIncidentOverview failed:', message);
       return { error: message };
+    }
+  },
+);
+
+resolver.define<Record<string, never>, WorkspaceResponse>(
+  'getLiveWorkspace',
+  async ({ context }): Promise<WorkspaceResponse> => {
+    try {
+      const dataSource = createAsUserJiraDataSource();
+      const data = await buildLiveWorkspaceSnapshot({ dataSource });
+      console.info('getLiveWorkspace completed', {
+        extensionType: context?.extension?.type ?? 'unknown',
+        eligibleIncidentCount: data.summary.eligibleIncidentCount,
+        incidentsWithMatchesCount: data.summary.incidentsWithMatchesCount,
+        openCorrectiveActionsCount: data.summary.openCorrectiveActionsCount,
+      });
+      return { data };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('getLiveWorkspace failed:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<Record<string, never>, WorkspaceResponse>(
+  'getDemoWorkspace',
+  async (): Promise<WorkspaceResponse> => {
+    const data = buildDemoWorkspaceSnapshot();
+    return { data };
+  },
+);
+
+resolver.define<
+  {
+    mode?: WorkspaceMode;
+    actionKey?: string;
+    issueKey?: string;
+  },
+  { data?: unknown; error?: string }
+>(
+  'previewRovoAction',
+  async ({ payload }) => {
+    try {
+      const mode: WorkspaceMode = payload?.mode === 'demo' ? 'demo' : 'live';
+      const actionKey = typeof payload?.actionKey === 'string' ? payload.actionKey : '';
+      const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim() : '';
+
+      if (actionKey === 'get_foundation_status') {
+        const foundation = createFoundationStatus('RemedyTrace');
+        return {
+          data: {
+            ok: true,
+            status: foundation.status,
+            moduleName: 'remedytrace-global-page',
+            runtime: foundation.runtime,
+            uiTechnology: 'custom-ui',
+          },
+        };
+      }
+
+      const dataSource =
+        mode === 'demo' ? createDemoReadDataSource() : createAsUserJiraDataSource();
+
+      if (actionKey === 'find_similar_incidents') {
+        return { data: await executeFindSimilarIncidents({ issueKey }, dataSource) };
+      }
+      if (actionKey === 'get_linked_corrective_actions') {
+        return { data: await executeGetLinkedCorrectiveActions({ issueKey }, dataSource) };
+      }
+      if (actionKey === 'summarize_remediation_evidence') {
+        return { data: await executeSummarizeRemediationEvidence({ issueKey }, dataSource) };
+      }
+
+      return { error: `Unsupported Rovo action key: ${actionKey}` };
+    } catch (error) {
+      return { error: formatJiraHttpError(error) };
     }
   },
 );

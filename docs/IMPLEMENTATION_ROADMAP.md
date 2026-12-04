@@ -59,20 +59,23 @@
 
 ---
 
-## Phase 4: F3 Reliability Debt Dashboard (Target: Dec 12–13, 2026)
+## Phase 4: Premium Product Experience & Safe Demo Mode — COMPLETED
 
-**Goal:** Deliver the manager/SRE overview and judge demo controls (`SPEC.md` §8 F3).
+**Status:** Completed on `feat/phase-4-premium-experience` (Vite + React + Tailwind CSS + shadcn/ui Custom UI on `jira:globalPage`; native `@forge/react` UI Kit preserved on `jira:issuePanel`; zero Jira write scopes added).
 
-1. **Dashboard Aggregator (`src/resolvers/dashboard.ts`):**
-   - Reconcile open corrective actions, overdue counts, services with repeat incidents, and recurrence evidence counts across Jira issues (verifiable 1:1 against human-run JQL).
-2. **Dashboard UI (`jira:projectPage` / `jira:globalPage`):**
-   - Plain summary counts linking to filtered views, expandable `DynamicTable` sorted by later-incident recurrence evidence, optional single `BarChart` (open actions by service), and **Load Sample Data** / **Reset Sample Data** confirmation controls.
-3. **UI Review Loop (`DESIGN.md` §9):** Verify JQL reconciliation and native Jira styling across all states.
-4. **Exit Criteria:** Dashboard counts match manual JQL searches 1:1; sample data lifecycle works cleanly on an empty site.
+1. **Architecture Audit & ADR (`docs/ARCHITECTURE_DECISIONS.md` ADR-008):**
+   - Verified Next.js `16.4.6` static export incompatibility with Forge Custom UI CSP (`7` inline scripts) and subpath/`view.createHistory()` routing; standardized Custom UI on Vite + React + TypeScript (`base: './'`) with bundled Latin Geist Sans & IBM Plex Mono fonts (`0` external requests, `0` inline scripts).
+2. **7 Product Screens (`web/src/pages/`):**
+   - Built Overview, Incident Intelligence, Incident Detail, Remediation Tracking, Reliability Debt, Rovo Assistant (read-only action runner), and Evaluation Laboratory (`npm run eval` synthetic metrics explicitly isolated from live site stats).
+3. **Safe Demo Mode & Live Isolation (`src/core/demo-workspace.ts`, `src/core/live-workspace-service.ts`):**
+   - Built deterministic, resettable Demo Mode (25 synthetic incidents, 6 repeat pairs, 5 decoys, 4 unfinished & 3 completed corrective actions) strictly isolated from `api.asUser()` Live Jira mode (`tests/demo-isolation.test.ts`).
+4. **Impeccable (unslop) & Playwright Verification (`scripts/playwright-verify.mjs`, `docs/phase-4/DESIGN-AUDIT.md`):**
+   - Audited desktop (`1440×900`), tablet (`768×1024`), and mobile (`390×844`) renders, fixing synthetic-prefix false matches (`fixture`/`demo` generic tokens), responsive table layouts, and `@forge/bridge` standalone isolation.
+   - *Remaining for Phase 5+:* Confirmed Jira escalation/comment write actions (`write:jira-work` + confirmation `Modal`), Jira sample-data seeder/cleanup, external MCP (`rovo:mcp`), and final production Marketplace/Sharing checks.
 
 ---
 
-## Phase 5: Bonus Layer — Rovo Agent & Optional Rovo MCP (Target: Dec 14–16, 2026)
+## Phase 5: Bonus Layer — Rovo Agent Write Flows & Optional Rovo MCP (Target: Dec 14–16, 2026)
 
 **Goal:** Add the conversational and MCP layers without breaking non-Rovo sites (`SPEC.md` §5.3, §9, §10).
 

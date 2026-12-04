@@ -4,7 +4,7 @@
   "private": true,
   "description": "Evidence-based incident intelligence for Jira",
   "scripts": {
-    "build": "tsc --noEmit",
+    "build": "tsc --noEmit && npm --prefix web run build",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "eval": "node scripts/run-eval.cjs",

@@ -7,7 +7,6 @@ modules:
   jira:globalPage:
     - key: remedytrace-global-page
       resource: main
-      render: native
       resolver:
         function: health-resolver
       title: RemedyTrace
@@ -105,7 +104,7 @@ modules:
 
 resources:
   - key: main
-    path: src/frontend/index.tsx
+    path: web/dist
   - key: issue-panel
     path: src/frontend/issue-panel.tsx
 

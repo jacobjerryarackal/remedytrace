@@ -97,3 +97,28 @@ All decisions below are grounded in Phase 0 inspections of `SPEC.md`, `DESIGN.md
 - **Status:** Accepted
 - **Context:** Local Node.js is `v26.14.0`, while Forge CLI `16.0.0` supports Node.js `22.x` or `24.x`, and Forge's recommended FaaS runtime is `nodejs24.x`.
 - **Decision:** Target `app.runtime.name: nodejs24.x` in `manifest.yml` and standardize local development/CI on Node.js `24.x` LTS (e.g., via `nvm-windows` or Node 24 installer) before Phase 1 Day-1 spikes.
+
+---
+
+## ADR-008: Phase 4 Custom UI Architecture — Empirical Rejection of Next.js Static Export & Adoption of Vite + React + TypeScript + Tailwind CSS + shadcn/ui
+
+- **Status:** Accepted (Supersedes ADR-001 for `jira:globalPage` while Preserving Native UI Kit on `jira:issuePanel`)
+- **Context:**
+  - Phase 4 upgrades the global RemedyTrace workspace into a full multi-screen SaaS experience (Overview, Incident Intelligence, Incident Detail, Remediation Tracking, Reliability Debt, Rovo Assistant, Evaluation Laboratory) using Tailwind CSS, shadcn/ui, Lucide React, Geist Sans, and IBM Plex Mono, while keeping all Phase 1–3 Jira integrations, Rovo actions, and the in-issue `jira:issuePanel` intact.
+  - Step 1 required empirically verifying whether **Next.js (`16.4.6`) static export (`output: 'export'`)** can host cleanly inside Forge Custom UI.
+- **Compatibility Proof Findings:**
+  - **Next.js `16.4.6` static export proof (`scratch/nextjs-forge-proof`):**
+    1. **Forge CSP violation (`7` inline `<script>` tags):** Every generated HTML file (`out/index.html`, `out/dashboard.html`) embeds a Turbopack inline bootstrap script and multiple `self.__next_f.push(...)` RSC flight payload inline scripts. Forge Custom UI CSP blocks inline `<script>` tags unless `permissions.content.scripts: ['unsafe-inline']` is granted.
+    2. **Broken subpath navigation & links:** `<Link href="/dashboard">` compiles to `<a href="/dashboard">`, which resolves against the Forge CDN root instead of the app's subpath and bypasses `@forge/bridge`'s `view.createHistory()` router inside Jira iframes.
+    3. **Nested route asset breakage & quota pressure:** Even with `assetPrefix: './'`, nested paths resolve `./_next/...` relative to the nested URL directory, and just 2 empty pages emit **28 files** against Forge's **250 files/week** production deployment quota.
+    4. **Unsupported Next.js runtime features:** `output: 'export'` disables SSR, Server Actions, Route Handlers, Middleware, `cookies`, `redirects`, `rewrites`, and default `next/image`.
+  - **Vite `5.4.21` + React + TypeScript Custom UI proof (`web/`):**
+    1. Emits clean ES modules (`web/dist/index.html` = `0.46 kB`) with **`0` inline `<script>` tags** and relative `./assets/...` references (`base: './'`), requiring **zero CSP exceptions**.
+    2. Integrates directly with `@forge/bridge` (`invoke`, `view.getContext`, `view.createHistory`) and `react-router-dom` `<Router navigator={...}>` (plus `MemoryRouter` fallback for offline Playwright visual verification).
+    3. Bundles self-hosted `@fontsource/geist-sans` and `@fontsource/ibm-plex-mono` (Latin subsets) cleanly inside `web/dist/` so zero external font CDN calls are needed (maintaining Runs on Atlassian compliance).
+- **Decision:**
+  1. **Reject Next.js static export** for Forge Custom UI due to CSP inline-script incompatibility, root-relative routing conflicts with `view.createHistory()`, nested `./_next/` path breakage, and quota overhead.
+  2. **Adopt Vite + React 18 + TypeScript + Tailwind CSS + shadcn/ui + Lucide React + bundled Geist Sans & IBM Plex Mono** inside `web/` for the `jira:globalPage` Custom UI resource (`web/dist`).
+  3. **Preserve `jira:issuePanel` on native `@forge/react` UI Kit** (`src/frontend/issue-panel.tsx`) so in-issue Jira performance, permissions, and Phase 3 behavior remain untouched with zero regression.
+- **Design Craft & Audit Attribution:**
+  - Phase 4 visual craft rules, mechanical detector checks, and multi-pass audit discipline use the **Impeccable** (formerly **unslop**) design engineering toolkit (`v4.8.0`, Apache 2.0, Paul Bakaus) and the **shadcn/ui** component audit checklist.

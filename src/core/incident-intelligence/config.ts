@@ -97,6 +97,8 @@ export const GENERIC_INCIDENT_VOCABULARY = [
   'seeing',
   'returning',
   'returned',
+  'fixture',
+  'demo',
 ] as const;
 
 export const DEFAULT_MATCHING_CONFIG: MatchingConfig = {
