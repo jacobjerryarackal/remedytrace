@@ -41,20 +41,21 @@
 
 ---
 
-## Phase 3: Jira Integration, Sample Data Loader & F1/F2 Issue Panel (Target: Dec 8–11, 2026)
+## Phase 3: Live Jira Incident Intelligence (Read-Only) — COMPLETED
 
-**Goal:** Deliver the signature end-to-end Jira workflow (`SPEC.md` §8 F1 & F2).
+**Status:** Completed on `feat/phase-3-live-jira-intelligence` (strictly read-only using existing `read:jira-work` scope; no write permissions added).
 
-1. **Jira Data Layer (`src/jira/`):**
-   - Bounded `POST /rest/api/3/search/jql` pagination with explicit `fields`, ADF description text extraction, and `issuelinks` + corrective-action status resolution.
-   - Confirmed write helpers (`POST /rest/api/3/issue/{key}/comment`, `POST /rest/api/3/issue`, `POST /rest/api/3/issueLink`).
-   - Idempotent in-app **Load Sample Data** & **Clean Up Sample Data** backend functions (supporting both native `"Incident"`/`"Corrective Action"` issue types and label fallbacks on empty sites, and handling JQL index lag).
-2. **F1 Incident Memory & F2 Forgotten Remediation UI (`jira:issuePanel`):**
-   - Build per `DESIGN.md` §5.1: warning `SectionMessage` -> ranked matches with tier `Lozenge` & root-cause snippet -> "Why it matched" evidence list -> Corrective actions table -> confirmation `Modal` before any write.
-   - Handle loading (`Spinner`), empty ("No strong match" + compared count/evidence), error (`SectionMessage` + Retry), and non-incident states cleanly.
-3. **UI Review Loop (`DESIGN.md` §9):**
-   - Screenshot empty, loading, populated, and error states inside live Jira; compare visually against native Jira; fix any `DESIGN.md` §2 violations.
-4. **Exit Criteria:** Judges can open a seeded recurring incident, see the match + unfinished fix + evidence, and execute a confirmed escalation/comment written to Jira.
+1. **Authenticated Jira Discovery (`src/core/jira-discovery.ts`, `src/jira/jira-discovery-client.ts`):**
+   - Verified `one-atlas-fgyy.atlassian.net` via `api.asUser()`: `[System] Incident` and `Security Incident` exist; `ITS-6258` (`[System] Incident`) is the sole explicit incident in the 365-day window; `MOBL` has 6 `Task`/`Epic` issues (`MOBL-57`..`MOBL-52`); 23 linked items exist in `MPLAT` (`Solutions`); `0` explicit corrective actions or incident-action links exist yet.
+2. **Incident Eligibility, Corrective-Action Discovery & Live Orchestrator (`src/core/` & `src/jira/incident-client.ts`):**
+   - Implemented explicit incident classification (`[System] Incident`, `Incident`, `Security Incident`, `incident` label, configurable project rules) — never classifying ordinary `Task`/`Bug` items as incidents.
+   - Implemented bounded `POST /rest/api/3/search/jql` retrieval adapted to site issue types (`GET /rest/api/3/issuetype`), self-exclusion, deterministic matching, and explicit `issuelinks`/`subtasks` corrective-action discovery with conservative `Open`/`In progress`/`Completed`/`Blocked`/`Unknown` + due-date classification.
+3. **Read-Only UI Kit Panels & Rovo Actions (`src/frontend/`, `src/actions/incident-actions.ts`, `manifest.yml`):**
+   - Upgraded `jira:issuePanel` (Sections A–E: assessment, similar historical incidents, forgotten remediation table, evidence & limitations, honest no-match/not-eligible states) and `jira:globalPage` (bounded 365d overview + empty states).
+   - Added 3 read-only (`actionVerb: GET`) Rovo actions on `remedytrace-assistant`: `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`.
+4. **Tests & Remaining Limitations:**
+   - Added mocked Jira integration, eligibility, corrective-action, discovery, and UI loader tests (`npx jest --runInBand`), plus `docs/live-jira/`.
+   - *Remaining for Phase 4:* Live site currently contains 1 explicit incident (`ITS-6258`) and 0 corrective actions; confirmed Jira write actions (escalation creation / comment notification), sample-data seeding/cleanup, and full Reliability Debt Dashboard filters remain scoped for Phase 4+.
 
 ---
 

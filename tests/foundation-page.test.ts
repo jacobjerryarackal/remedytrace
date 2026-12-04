@@ -1,6 +1,10 @@
 jest.mock('@forge/react', () => ({
   __esModule: true,
+  DynamicTable: 'DynamicTable',
+  EmptyState: 'EmptyState',
+  Heading: 'Heading',
   Inline: 'Inline',
+  Link: 'Link',
   Lozenge: 'Lozenge',
   SectionMessage: 'SectionMessage',
   Spinner: 'Spinner',
@@ -17,9 +21,14 @@ jest.mock('@forge/bridge', () => ({
 import {
   formatLoadedIssuesLabel,
   loadFoundationData,
+  loadGlobalIncidentOverview,
   loadJiraSearchProof,
 } from '../src/frontend/foundation-page';
-import type { FoundationStatusResponse, JiraSearchProofResponse } from '../src/core/types';
+import type {
+  FoundationStatusResponse,
+  GlobalIncidentOverviewResponse,
+  JiraSearchProofResponse,
+} from '../src/core/types';
 
 describe('loadFoundationData state transitions', () => {
   it('returns success state when resolver returns status data', async () => {
@@ -148,5 +157,30 @@ describe('loadJiraSearchProof and loaded label formatting', () => {
     });
     expect(errorResult.state).toBe('error');
     expect(errorResult.errorMessage).toContain('HTTP 400');
+  });
+
+  it('loads global incident overview for bounded search windows and empty states', async () => {
+    const overviewInvoke = jest.fn().mockResolvedValue({
+      data: {
+        windowLabel: 'Last 365 days',
+        retrievalLimit: 100,
+        algorithmVersion: '2.0.0',
+        eligibleIncidentCount: 1,
+        limitReached: false,
+        incidentsWithMatchesCount: 0,
+        openLinkedCorrectiveActionsCount: 0,
+        recentMatches: [],
+        emptyStateReason: 'Only 1 eligible incident (ITS-6258) exists in the last 365 days window.',
+        dataScopeNote: 'Evaluated 1 eligible incident in Last 365 days (bounded retrieval limit: 100).',
+      },
+    } satisfies GlobalIncidentOverviewResponse);
+
+    const res = await loadGlobalIncidentOverview({
+      invokeFn: overviewInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(overviewInvoke).toHaveBeenCalledWith('getGlobalIncidentOverview', {});
+    expect(res.state).toBe('success');
+    expect(res.overview?.eligibleIncidentCount).toBe(1);
+    expect(res.overview?.emptyStateReason).toContain('ITS-6258');
   });
 });

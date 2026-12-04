@@ -10,12 +10,24 @@ import {
   summarizeJiraSearchPages,
   type ParsedJiraSearchPage,
 } from '../core/jira-search';
+import {
+  analyzeLiveJiraIssue,
+  buildGlobalIncidentOverview,
+} from '../core/live-incident-service';
 import type {
   FoundationStatusResponse,
+  GlobalIncidentOverviewResponse,
   IssuePanelContextPayload,
   IssuePanelContextResponse,
+  JiraDiscoveryResponse,
   JiraSearchProofResponse,
+  LiveIssueAnalysisResponse,
 } from '../core/types';
+import {
+  createAsUserJiraDataSource,
+  formatJiraHttpError,
+} from '../jira/incident-client';
+import { runReadOnlyJiraDiscovery } from '../jira/jira-discovery-client';
 
 const resolver = new Resolver();
 
@@ -149,6 +161,100 @@ resolver.define<Record<string, never>, JiraSearchProofResponse>(
     } catch (error) {
       const message = formatJiraApiError(error);
       console.error('searchRecentJiraIssues failed:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<Record<string, never>, JiraDiscoveryResponse>(
+  'discoverJiraData',
+  async ({ context }): Promise<JiraDiscoveryResponse> => {
+    try {
+      const data = await runReadOnlyJiraDiscovery();
+      console.info(
+        'discoverJiraData report',
+        JSON.stringify({
+          extensionType: context?.extension?.type ?? 'unknown',
+          availableIssueTypes: data.availableIssueTypes.map((t) =>
+            t.subtask ? `${t.name} (subtask)` : t.name,
+          ),
+          projectsObserved: data.projectsObserved,
+          moblIssueCount: data.moblIssueCount,
+          moblLimitReached: data.moblLimitReached,
+          siteRecentCount: data.siteRecentCount,
+          siteRecentLimitReached: data.siteRecentLimitReached,
+          issueTypeCounts: data.issueTypeCounts,
+          labelsFound: data.labelsFound,
+          componentsFound: data.componentsFound,
+          explicitIncidentKeys: data.explicitIncidentKeys,
+          explicitIncidentLabelsFound: data.explicitIncidentLabelsFound,
+          explicitCorrectiveActionKeys: data.explicitCorrectiveActionKeys,
+          issuesWithLinks: data.issuesWithLinks,
+          issuesWithSubtasks: data.issuesWithSubtasks,
+          explicitIncidentActionLinks: data.explicitIncidentActionLinks,
+          sampledSingleIssues: data.sampledSingleIssues,
+          moblPreviewKeys: data.moblPreviewKeys,
+          missingInformation: data.missingInformation,
+        }),
+      );
+      return { data };
+    } catch (error) {
+      const message = formatJiraApiError(error);
+      console.error('discoverJiraData failed:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<IssuePanelContextPayload, LiveIssueAnalysisResponse>(
+  'analyzeIssueIncident',
+  async ({ payload, context }): Promise<LiveIssueAnalysisResponse> => {
+    try {
+      const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim() : '';
+      if (!issueKey) {
+        return { error: 'Jira issue key is required to analyze incident history.' };
+      }
+
+      const dataSource = createAsUserJiraDataSource();
+      const data = await analyzeLiveJiraIssue({ issueKey, dataSource });
+
+      console.info('analyzeIssueIncident completed', {
+        extensionType: context?.extension?.type ?? 'unknown',
+        issueKey: data.assessment.issueKey,
+        eligible: data.assessment.eligibility.eligible,
+        analysisStatus: data.assessment.analysisStatus,
+        evaluatedCandidateCount: data.assessment.evaluatedCandidateCount,
+        matchCount: data.matches.length,
+      });
+
+      return { data };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('analyzeIssueIncident failed:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<Record<string, never>, GlobalIncidentOverviewResponse>(
+  'getGlobalIncidentOverview',
+  async ({ context }): Promise<GlobalIncidentOverviewResponse> => {
+    try {
+      const dataSource = createAsUserJiraDataSource();
+      const data = await buildGlobalIncidentOverview({ dataSource });
+
+      console.info('getGlobalIncidentOverview completed', {
+        extensionType: context?.extension?.type ?? 'unknown',
+        eligibleIncidentCount: data.eligibleIncidentCount,
+        incidentsWithMatchesCount: data.incidentsWithMatchesCount,
+        openLinkedCorrectiveActionsCount: data.openLinkedCorrectiveActionsCount,
+        limitReached: data.limitReached,
+      });
+
+      return { data };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('getGlobalIncidentOverview failed:', message);
       return { error: message };
     }
   },

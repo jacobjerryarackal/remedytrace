@@ -58,6 +58,9 @@ export interface JiraSearchProofResponse {
   error?: string;
 }
 
+import type { JiraDiscoveryReport } from './jira-discovery';
+import type { GlobalIncidentOverview, LiveIssueAnalysis } from './live-incident-service';
+
 export interface RovoFoundationStatusResult {
   ok: boolean;
   status?: FoundationHealthState;
@@ -66,5 +69,20 @@ export interface RovoFoundationStatusResult {
   runtime?: string;
   uiTechnology?: 'ui-kit';
   appName?: string;
+  error?: string;
+}
+
+export interface JiraDiscoveryResponse {
+  data?: JiraDiscoveryReport;
+  error?: string;
+}
+
+export interface LiveIssueAnalysisResponse {
+  data?: LiveIssueAnalysis;
+  error?: string;
+}
+
+export interface GlobalIncidentOverviewResponse {
+  data?: GlobalIncidentOverview;
   error?: string;
 }

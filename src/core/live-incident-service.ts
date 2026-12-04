@@ -1,0 +1,592 @@
+import {
+  extractExplicitIssueRelationships,
+  resolveLinkedCorrectiveActions,
+  type DiscoveredCorrectiveAction,
+} from './corrective-actions';
+import {
+  buildBoundedIncidentSearchJql,
+  classifyIncidentEligibility,
+  DEFAULT_ELIGIBILITY_CONFIG,
+  resolveAvailableIncidentTypeNames,
+  type IncidentEligibilityConfig,
+  type IncidentEligibilityResult,
+} from './incident-eligibility';
+import {
+  DEFAULT_MATCHING_CONFIG,
+  findSimilarIncidents,
+  mapJiraIssueToIncident,
+  type Incident,
+  type IncidentEvidence,
+  type MatchingConfig,
+  type SimilarityExplanation,
+} from './incident-intelligence';
+import type { JiraIssueTypeInfo } from './jira-discovery';
+
+export const LIVE_HISTORY_MAX_RESULTS = 25;
+export const LIVE_HISTORY_MAX_PAGES = 4;
+export const LIVE_HISTORY_MAX_TOTAL = LIVE_HISTORY_MAX_RESULTS * LIVE_HISTORY_MAX_PAGES;
+
+export interface RawJiraIssue {
+  id?: string;
+  key: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface JiraCandidateSearchResult {
+  issues: RawJiraIssue[];
+  pagesFetched: number;
+  limitReached: boolean;
+  jql: string;
+}
+
+export interface JiraReadDataSource {
+  getIssue(issueKey: string): Promise<RawJiraIssue>;
+  getIssueTypes(): Promise<JiraIssueTypeInfo[]>;
+  searchIssues(options: {
+    jql: string;
+    fields: readonly string[];
+    maxResults: number;
+    maxPages: number;
+  }): Promise<JiraCandidateSearchResult>;
+  fetchIssuesByKeys(
+    keys: readonly string[],
+    fields: readonly string[],
+  ): Promise<ReadonlyMap<string, RawJiraIssue>>;
+}
+
+export interface LiveCorrectiveActionView extends DiscoveredCorrectiveAction {
+  issueUrl: string;
+}
+
+export interface LiveMatchedHistoricalIncident {
+  historicalIssueKey: string;
+  historicalIssueUrl: string;
+  summary: string;
+  status: string | null;
+  created: string | null;
+  score: number;
+  tier: 'Strong' | 'Possible';
+  evidence: IncidentEvidence;
+  explanation: SimilarityExplanation;
+  correctiveActions: LiveCorrectiveActionView[];
+  correctiveActionsMessage: string;
+  inaccessibleLinkedKeys: string[];
+}
+
+export interface LiveIssueAnalysis {
+  assessment: {
+    issueKey: string;
+    issueUrl: string;
+    summary: string;
+    issueType: string | null;
+    status: string | null;
+    eligibility: IncidentEligibilityResult;
+    analysisStatus: 'matched' | 'no-match' | 'no-historical-incidents' | 'not-eligible';
+    algorithmVersion: string;
+    searchWindowLabel: string;
+    evaluatedCandidateCount: number;
+    candidateLimitReached: boolean;
+    nonCausationNote: string;
+  };
+  matches: LiveMatchedHistoricalIncident[];
+  noMatchExplanation: string | null;
+  limitations: string[];
+}
+
+export interface GlobalIncidentMatchRow {
+  incidentKey: string;
+  incidentUrl: string;
+  incidentSummary: string;
+  matchedHistoricalKey: string;
+  matchedHistoricalUrl: string;
+  tier: 'Strong' | 'Possible';
+  score: number;
+  openActionCount: number;
+  actions: LiveCorrectiveActionView[];
+}
+
+export interface GlobalIncidentOverview {
+  windowLabel: string;
+  retrievalLimit: number;
+  algorithmVersion: string;
+  eligibleIncidentCount: number;
+  limitReached: boolean;
+  incidentsWithMatchesCount: number;
+  openLinkedCorrectiveActionsCount: number;
+  recentMatches: GlobalIncidentMatchRow[];
+  emptyStateReason: string | null;
+  dataScopeNote: string;
+}
+
+function getEligibilityInput(incident: Incident) {
+  return {
+    key: incident.key,
+    issueType: incident.issueType,
+    labels: incident.labels,
+    projectKey: incident.project?.key ?? null,
+  };
+}
+
+function buildBrowseUrl(issueKey: string): string {
+  return `/browse/${encodeURIComponent(issueKey)}`;
+}
+
+async function resolveActionsForHistoricalMatches(options: {
+  matchedRawByKey: ReadonlyMap<string, RawJiraIssue>;
+  matchedKeys: readonly string[];
+  dataSource: JiraReadDataSource;
+  eligibilityConfig: IncidentEligibilityConfig;
+  nowIso?: string;
+}): Promise<
+  Map<
+    string,
+    {
+      actions: LiveCorrectiveActionView[];
+      emptyMessage: string | null;
+      inaccessibleLinkedKeys: string[];
+    }
+  >
+> {
+  const relsByHistoricalKey = new Map<string, ReturnType<typeof extractExplicitIssueRelationships>>();
+  const linkedKeysToFetch = new Set<string>();
+
+  for (const histKey of options.matchedKeys) {
+    const rawHist = options.matchedRawByKey.get(histKey);
+    const rels = rawHist ? extractExplicitIssueRelationships(rawHist) : [];
+    relsByHistoricalKey.set(histKey, rels);
+    for (const rel of rels) {
+      if (rel.key.toUpperCase() !== histKey.toUpperCase()) {
+        linkedKeysToFetch.add(rel.key);
+      }
+    }
+  }
+
+  const fetchedLinked =
+    linkedKeysToFetch.size > 0
+      ? await options.dataSource.fetchIssuesByKeys(Array.from(linkedKeysToFetch), [
+          'summary',
+          'status',
+          'issuetype',
+          'labels',
+          'assignee',
+          'duedate',
+          'created',
+          'project',
+        ])
+      : new Map<string, RawJiraIssue>();
+
+  const result = new Map<
+    string,
+    {
+      actions: LiveCorrectiveActionView[];
+      emptyMessage: string | null;
+      inaccessibleLinkedKeys: string[];
+    }
+  >();
+
+  for (const histKey of options.matchedKeys) {
+    const rels = relsByHistoricalKey.get(histKey) ?? [];
+    const resolved = resolveLinkedCorrectiveActions({
+      historicalIncidentKey: histKey,
+      relationships: rels,
+      issuesByKey: fetchedLinked,
+      nowIso: options.nowIso,
+      eligibilityConfig: options.eligibilityConfig,
+    });
+
+    result.set(histKey, {
+      actions: resolved.actions.map((action) => ({
+        ...action,
+        issueUrl: buildBrowseUrl(action.issueKey),
+      })),
+      emptyMessage: resolved.emptyMessage,
+      inaccessibleLinkedKeys: resolved.inaccessibleLinkedKeys,
+    });
+  }
+
+  return result;
+}
+
+export const LIVE_CANDIDATE_FIELDS = [
+  'summary',
+  'description',
+  'status',
+  'labels',
+  'components',
+  'issuetype',
+  'created',
+  'project',
+  'issuelinks',
+  'subtasks',
+] as const;
+
+export async function analyzeLiveJiraIssue(options: {
+  issueKey: string;
+  dataSource: JiraReadDataSource;
+  eligibilityConfig?: IncidentEligibilityConfig;
+  matchingConfig?: MatchingConfig;
+  nowIso?: string;
+}): Promise<LiveIssueAnalysis> {
+  const eligibilityConfig = options.eligibilityConfig ?? DEFAULT_ELIGIBILITY_CONFIG;
+  const matchingConfig = options.matchingConfig ?? DEFAULT_MATCHING_CONFIG;
+  const windowLabel = `Last ${eligibilityConfig.lookbackDays} days`;
+
+  const rawCurrent = await options.dataSource.getIssue(options.issueKey);
+  const currentIncident = mapJiraIssueToIncident(rawCurrent);
+  const eligibility = classifyIncidentEligibility(
+    getEligibilityInput(currentIncident),
+    eligibilityConfig,
+  );
+
+  const nonCausationNote =
+    'Deterministic similarity score reflects shared text and metadata evidence, not probability or proof of causation.';
+
+  if (!eligibility.eligible) {
+    return {
+      assessment: {
+        issueKey: currentIncident.key,
+        issueUrl: buildBrowseUrl(currentIncident.key),
+        summary: currentIncident.summary,
+        issueType: currentIncident.issueType,
+        status: currentIncident.status,
+        eligibility,
+        analysisStatus: 'not-eligible',
+        algorithmVersion: matchingConfig.algorithmVersion,
+        searchWindowLabel: windowLabel,
+        evaluatedCandidateCount: 0,
+        candidateLimitReached: false,
+        nonCausationNote,
+      },
+      matches: [],
+      noMatchExplanation: eligibility.reason,
+      limitations: [...eligibility.warnings],
+    };
+  }
+
+  const siteTypes = await options.dataSource.getIssueTypes();
+  const availableIncidentTypeNames = resolveAvailableIncidentTypeNames(siteTypes, eligibilityConfig);
+  const searchJql = buildBoundedIncidentSearchJql({
+    availableIncidentTypeNames,
+    config: eligibilityConfig,
+  });
+
+  const searchResult = await options.dataSource.searchIssues({
+    jql: searchJql,
+    fields: LIVE_CANDIDATE_FIELDS,
+    maxResults: LIVE_HISTORY_MAX_RESULTS,
+    maxPages: LIVE_HISTORY_MAX_PAGES,
+  });
+
+  const historicalIncidents: Incident[] = [];
+  const rawByKey = new Map<string, RawJiraIssue>();
+  const currentKeyNorm = currentIncident.key.trim().toUpperCase();
+
+  for (const rawCandidate of searchResult.issues) {
+    const candidateIncident = mapJiraIssueToIncident(rawCandidate);
+    if (candidateIncident.key.trim().toUpperCase() === currentKeyNorm) {
+      continue;
+    }
+    const candidateEligibility = classifyIncidentEligibility(
+      getEligibilityInput(candidateIncident),
+      eligibilityConfig,
+    );
+    if (!candidateEligibility.eligible) {
+      continue;
+    }
+    historicalIncidents.push(candidateIncident);
+    rawByKey.set(candidateIncident.key, rawCandidate);
+  }
+
+  const limitations: string[] = [];
+  if (searchResult.limitReached) {
+    limitations.push(
+      `Historical scan reached the bounded limit of ${LIVE_HISTORY_MAX_TOTAL} issues in the ${windowLabel.toLowerCase()} window; older incidents may exist outside this sample.`,
+    );
+  }
+  if (currentIncident.metadata && !currentIncident.metadata.isComplete) {
+    limitations.push(
+      `Current issue ${currentIncident.key} is missing: ${currentIncident.metadata.missingFields.join(', ')}.`,
+    );
+  }
+
+  if (historicalIncidents.length === 0) {
+    return {
+      assessment: {
+        issueKey: currentIncident.key,
+        issueUrl: buildBrowseUrl(currentIncident.key),
+        summary: currentIncident.summary,
+        issueType: currentIncident.issueType,
+        status: currentIncident.status,
+        eligibility,
+        analysisStatus: 'no-historical-incidents',
+        algorithmVersion: matchingConfig.algorithmVersion,
+        searchWindowLabel: windowLabel,
+        evaluatedCandidateCount: 0,
+        candidateLimitReached: searchResult.limitReached,
+        nonCausationNote,
+      },
+      matches: [],
+      noMatchExplanation: `No other eligible historical incidents were found in Jira within the ${windowLabel.toLowerCase()} window.`,
+      limitations,
+    };
+  }
+
+  const incidentByKey = new Map<string, Incident>(
+    historicalIncidents.map((inc) => [inc.key, inc]),
+  );
+  const matchResponse = findSimilarIncidents(
+    currentIncident,
+    historicalIncidents,
+    matchingConfig,
+  );
+
+  if (!matchResponse.hasMatch || matchResponse.matches.length === 0) {
+    return {
+      assessment: {
+        issueKey: currentIncident.key,
+        issueUrl: buildBrowseUrl(currentIncident.key),
+        summary: currentIncident.summary,
+        issueType: currentIncident.issueType,
+        status: currentIncident.status,
+        eligibility,
+        analysisStatus: 'no-match',
+        algorithmVersion: matchingConfig.algorithmVersion,
+        searchWindowLabel: windowLabel,
+        evaluatedCandidateCount: matchResponse.evaluatedCandidateCount,
+        candidateLimitReached: searchResult.limitReached,
+        nonCausationNote,
+      },
+      matches: [],
+      noMatchExplanation:
+        matchResponse.noMatchReason ??
+        `Compared against ${matchResponse.evaluatedCandidateCount} historical incidents without reaching similarity thresholds.`,
+      limitations,
+    };
+  }
+
+  const qualifyingMatches = matchResponse.matches.filter(
+    (m): m is typeof m & { tier: 'Strong' | 'Possible' } =>
+      m.tier === 'Strong' || m.tier === 'Possible',
+  );
+
+  const resolvedActionsMap = await resolveActionsForHistoricalMatches({
+    matchedRawByKey: rawByKey,
+    matchedKeys: qualifyingMatches.map((m) => m.historicalIncidentKey),
+    dataSource: options.dataSource,
+    eligibilityConfig,
+    nowIso: options.nowIso,
+  });
+
+  const matches: LiveMatchedHistoricalIncident[] = qualifyingMatches.map((m) => {
+    const histIncident = incidentByKey.get(m.historicalIncidentKey);
+    const actionBundle = resolvedActionsMap.get(m.historicalIncidentKey) ?? {
+      actions: [],
+      emptyMessage: 'No linked corrective action found.',
+      inaccessibleLinkedKeys: [],
+    };
+    return {
+      historicalIssueKey: m.historicalIncidentKey,
+      historicalIssueUrl: buildBrowseUrl(m.historicalIncidentKey),
+      summary: histIncident?.summary ?? m.historicalIncidentKey,
+      status: histIncident?.status ?? null,
+      created: histIncident?.created ?? null,
+      score: m.score,
+      tier: m.tier,
+      evidence: m.evidence,
+      explanation: m.explanation,
+      correctiveActions: actionBundle.actions,
+      correctiveActionsMessage:
+        actionBundle.emptyMessage ??
+        `${actionBundle.actions.length} linked corrective action${actionBundle.actions.length === 1 ? '' : 's'} found.`,
+      inaccessibleLinkedKeys: actionBundle.inaccessibleLinkedKeys,
+    };
+  });
+
+  return {
+    assessment: {
+      issueKey: currentIncident.key,
+      issueUrl: buildBrowseUrl(currentIncident.key),
+      summary: currentIncident.summary,
+      issueType: currentIncident.issueType,
+      status: currentIncident.status,
+      eligibility,
+      analysisStatus: 'matched',
+      algorithmVersion: matchingConfig.algorithmVersion,
+      searchWindowLabel: windowLabel,
+      evaluatedCandidateCount: matchResponse.evaluatedCandidateCount,
+      candidateLimitReached: searchResult.limitReached,
+      nonCausationNote,
+    },
+    matches,
+    noMatchExplanation: null,
+    limitations,
+  };
+}
+
+export async function buildGlobalIncidentOverview(options: {
+  dataSource: JiraReadDataSource;
+  eligibilityConfig?: IncidentEligibilityConfig;
+  matchingConfig?: MatchingConfig;
+  nowIso?: string;
+}): Promise<GlobalIncidentOverview> {
+  const eligibilityConfig = options.eligibilityConfig ?? DEFAULT_ELIGIBILITY_CONFIG;
+  const matchingConfig = options.matchingConfig ?? DEFAULT_MATCHING_CONFIG;
+  const windowLabel = `Last ${eligibilityConfig.lookbackDays} days`;
+
+  const siteTypes = await options.dataSource.getIssueTypes();
+  const availableIncidentTypeNames = resolveAvailableIncidentTypeNames(siteTypes, eligibilityConfig);
+  const searchJql = buildBoundedIncidentSearchJql({
+    availableIncidentTypeNames,
+    config: eligibilityConfig,
+  });
+
+  const searchResult = await options.dataSource.searchIssues({
+    jql: searchJql,
+    fields: LIVE_CANDIDATE_FIELDS,
+    maxResults: LIVE_HISTORY_MAX_RESULTS,
+    maxPages: LIVE_HISTORY_MAX_PAGES,
+  });
+
+  const rawByKey = new Map<string, RawJiraIssue>();
+  const eligibleIncidents: Incident[] = [];
+
+  for (const rawIssue of searchResult.issues) {
+    const incident = mapJiraIssueToIncident(rawIssue);
+    const eligibility = classifyIncidentEligibility(
+      getEligibilityInput(incident),
+      eligibilityConfig,
+    );
+    if (!eligibility.eligible) {
+      continue;
+    }
+    eligibleIncidents.push(incident);
+    rawByKey.set(incident.key, rawIssue);
+  }
+
+  const dataScopeNote = searchResult.limitReached
+    ? `Retrieved up to ${LIVE_HISTORY_MAX_TOTAL} eligible issues in ${windowLabel} (retrieval cap reached; not a site-wide total).`
+    : `Evaluated ${eligibleIncidents.length} eligible incident${eligibleIncidents.length === 1 ? '' : 's'} in ${windowLabel} (bounded retrieval limit: ${LIVE_HISTORY_MAX_TOTAL}).`;
+
+  if (eligibleIncidents.length === 0) {
+    return {
+      windowLabel,
+      retrievalLimit: LIVE_HISTORY_MAX_TOTAL,
+      algorithmVersion: matchingConfig.algorithmVersion,
+      eligibleIncidentCount: 0,
+      limitReached: searchResult.limitReached,
+      incidentsWithMatchesCount: 0,
+      openLinkedCorrectiveActionsCount: 0,
+      recentMatches: [],
+      emptyStateReason: `No eligible incidents (issue type ${eligibilityConfig.incidentIssueTypes.join(' / ')} or label "${eligibilityConfig.incidentLabels.join('", "')}") were found in the ${windowLabel.toLowerCase()} window.`,
+      dataScopeNote,
+    };
+  }
+
+  if (eligibleIncidents.length === 1) {
+    return {
+      windowLabel,
+      retrievalLimit: LIVE_HISTORY_MAX_TOTAL,
+      algorithmVersion: matchingConfig.algorithmVersion,
+      eligibleIncidentCount: 1,
+      limitReached: searchResult.limitReached,
+      incidentsWithMatchesCount: 0,
+      openLinkedCorrectiveActionsCount: 0,
+      recentMatches: [],
+      emptyStateReason: `Only 1 eligible incident (${eligibleIncidents[0].key}) exists in the ${windowLabel.toLowerCase()} window; at least 2 eligible incidents are needed to compare historical matches.`,
+      dataScopeNote,
+    };
+  }
+
+  // Pairwise comparison in the bounded window; each incident compares against all other eligible
+  // incidents that were created on or before it (or if created dates missing, other incidents).
+  const candidatePairs: Array<{
+    incident: Incident;
+    topMatchKey: string;
+    tier: 'Strong' | 'Possible';
+    score: number;
+  }> = [];
+
+  for (const current of eligibleIncidents) {
+    const curMs = current.created ? Date.parse(current.created) : Number.NaN;
+    const pool = eligibleIncidents.filter((other) => {
+      if (other.key === current.key) return false;
+      if (Number.isNaN(curMs) || !other.created) return true;
+      const otherMs = Date.parse(other.created);
+      return Number.isNaN(otherMs) || otherMs <= curMs;
+    });
+
+    if (pool.length === 0) continue;
+    const res = findSimilarIncidents(current, pool, matchingConfig);
+    if (!res.hasMatch || res.matches.length === 0) continue;
+    const top = res.matches[0];
+    if (top.tier === 'Strong' || top.tier === 'Possible') {
+      candidatePairs.push({
+        incident: current,
+        topMatchKey: top.historicalIncidentKey,
+        tier: top.tier,
+        score: top.score,
+      });
+    }
+  }
+
+  const uniqueMatchedHistKeys = Array.from(
+    new Set(candidatePairs.map((pair) => pair.topMatchKey)),
+  );
+  const actionsByHistKey =
+    uniqueMatchedHistKeys.length > 0
+      ? await resolveActionsForHistoricalMatches({
+          matchedRawByKey: rawByKey,
+          matchedKeys: uniqueMatchedHistKeys,
+          dataSource: options.dataSource,
+          eligibilityConfig,
+          nowIso: options.nowIso,
+        })
+      : new Map();
+
+  const seenOpenActionKeys = new Set<string>();
+  const recentMatches: GlobalIncidentMatchRow[] = candidatePairs.slice(0, 10).map((pair) => {
+    const bundle = actionsByHistKey.get(pair.topMatchKey);
+    const actions: LiveCorrectiveActionView[] = bundle?.actions ?? [];
+    const openActions = actions.filter((a) => a.isUnfinished);
+    for (const openAct of openActions) {
+      seenOpenActionKeys.add(openAct.issueKey);
+    }
+    return {
+      incidentKey: pair.incident.key,
+      incidentUrl: buildBrowseUrl(pair.incident.key),
+      incidentSummary: pair.incident.summary,
+      matchedHistoricalKey: pair.topMatchKey,
+      matchedHistoricalUrl: buildBrowseUrl(pair.topMatchKey),
+      tier: pair.tier,
+      score: pair.score,
+      openActionCount: openActions.length,
+      actions,
+    };
+  });
+
+  // Also count open actions across any pairs beyond top 10 preview
+  for (const pair of candidatePairs.slice(10)) {
+    const bundle = actionsByHistKey.get(pair.topMatchKey);
+    for (const action of (bundle?.actions ?? []) as LiveCorrectiveActionView[]) {
+      if (action.isUnfinished) {
+        seenOpenActionKeys.add(action.issueKey);
+      }
+    }
+  }
+
+  return {
+    windowLabel,
+    retrievalLimit: LIVE_HISTORY_MAX_TOTAL,
+    algorithmVersion: matchingConfig.algorithmVersion,
+    eligibleIncidentCount: eligibleIncidents.length,
+    limitReached: searchResult.limitReached,
+    incidentsWithMatchesCount: candidatePairs.length,
+    openLinkedCorrectiveActionsCount: seenOpenActionKeys.size,
+    recentMatches,
+    emptyStateReason:
+      candidatePairs.length === 0
+        ? `No historical matches exceeded similarity thresholds across the ${eligibleIncidents.length} eligible incidents in ${windowLabel.toLowerCase()}.`
+        : null,
+    dataScopeNote,
+  };
+}

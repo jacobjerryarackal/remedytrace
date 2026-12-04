@@ -1,6 +1,10 @@
 jest.mock('@forge/react', () => ({
   __esModule: true,
+  Button: 'Button',
+  DynamicTable: 'DynamicTable',
+  Heading: 'Heading',
   Inline: 'Inline',
+  Link: 'Link',
   Lozenge: 'Lozenge',
   SectionMessage: 'SectionMessage',
   Spinner: 'Spinner',
@@ -14,8 +18,12 @@ jest.mock('@forge/bridge', () => ({
   invoke: jest.fn(),
 }));
 
-import { extractIssueKey, loadIssuePanelData } from '../src/frontend/issue-panel-view';
-import type { IssuePanelContextResponse } from '../src/core/types';
+import {
+  extractIssueKey,
+  loadIssueIncidentAnalysis,
+  loadIssuePanelData,
+} from '../src/frontend/issue-panel-view';
+import type { IssuePanelContextResponse, LiveIssueAnalysisResponse } from '../src/core/types';
 
 describe('issue panel context and resolver loading', () => {
   it('extracts trimmed issue key from Jira product context', () => {
@@ -89,5 +97,43 @@ describe('issue panel context and resolver loading', () => {
     });
     expect(rejectedResult.state).toBe('error');
     expect(rejectedResult.errorMessage).toBe('Network failure');
+  });
+
+  it('loads live issue incident analysis via analyzeIssueIncident', async () => {
+    const mockInvoke = jest.fn().mockResolvedValue({
+      data: {
+        assessment: {
+          issueKey: 'ITS-6258',
+          issueUrl: '/browse/ITS-6258',
+          summary: 'API outage',
+          issueType: '[System] Incident',
+          status: 'Open',
+          eligibility: {
+            eligible: true,
+            matchedBy: 'issue-type',
+            reason: 'Eligible via Jira issue type "[System] Incident".',
+            issueType: '[System] Incident',
+            matchedLabels: [],
+            warnings: [],
+          },
+          analysisStatus: 'no-historical-incidents',
+          algorithmVersion: '2.0.0',
+          searchWindowLabel: 'Last 365 days',
+          evaluatedCandidateCount: 0,
+          candidateLimitReached: false,
+          nonCausationNote: 'Deterministic similarity score reflects shared text and metadata evidence.',
+        },
+        matches: [],
+        noMatchExplanation: 'No other eligible historical incidents were found.',
+        limitations: [],
+      },
+    } satisfies LiveIssueAnalysisResponse);
+
+    const res = await loadIssueIncidentAnalysis('ITS-6258', {
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('analyzeIssueIncident', { issueKey: 'ITS-6258' });
+    expect(res.state).toBe('success');
+    expect(res.analysis?.assessment.issueKey).toBe('ITS-6258');
   });
 });

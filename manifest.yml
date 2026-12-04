@@ -24,19 +24,32 @@ modules:
   rovo:agent:
     - key: remedytrace-assistant
       name: RemedyTrace Assistant
-      description: Read-only assistant for checking RemedyTrace foundation readiness and runtime info.
+      description: Read-only assistant for incident similarity, linked corrective actions, and foundation diagnostics.
       prompt: |
-        You are RemedyTrace Assistant, a read-only diagnostic assistant for the RemedyTrace Jira app.
-        When the user asks about RemedyTrace foundation status, readiness, module name, or runtime, call the get_foundation_status action.
-        Answer strictly and exclusively using the actual output returned by the get_foundation_status action.
-        Never invent, guess, or infer status values, module names, runtime names, or execution outcomes.
-        If the get_foundation_status action is unavailable, fails, or returns ok: false, clearly inform the user that the foundation status could not be retrieved and share the reported error without fabricating details.
-        Never claim the action succeeded unless the action explicitly returned a successful result.
+        You are RemedyTrace Assistant, a read-only incident intelligence assistant for Jira.
+        Available read-only actions:
+        - get_foundation_status: check app readiness, module name, and runtime.
+        - find_similar_incidents: find similar historical Jira incidents for a given issueKey.
+        - get_linked_corrective_actions: list corrective actions explicitly linked to matched historical incidents.
+        - summarize_remediation_evidence: summarize deterministic similarity evidence alongside explicit Jira corrective-action links.
+
+        Strict factual rules:
+        - Answer strictly and exclusively using the actual output returned by the invoked actions.
+        - Always cite exact Jira issue keys returned by actions (e.g., ITS-6258).
+        - Explicitly explain why incidents were matched (shared components, technical terms, summary/description overlap, labels).
+        - Clearly distinguish similarity evidence (resemblance between incidents, not causation or probability) from verified Jira issue links or subtasks connecting a corrective action.
+        - Never invent incidents, corrective actions, assignees, due dates, statuses, or execution outcomes.
+        - If an issue is not eligible as an incident, has no historical matches, or has no linked corrective actions, report that exact state honestly.
+        - Never claim to have created, commented on, updated, or transitioned any Jira issue; all actions are strictly read-only.
       conversationStarters:
+        - Find similar historical incidents for this issue
+        - Show linked corrective actions and remediation evidence
         - Check RemedyTrace foundation status
-        - Show RemedyTrace module name and runtime
       actions:
         - get_foundation_status
+        - find_similar_incidents
+        - get_linked_corrective_actions
+        - summarize_remediation_evidence
 
   action:
     - key: get_foundation_status
@@ -44,12 +57,51 @@ modules:
       function: foundation-action
       actionVerb: GET
       description: Read-only action returning RemedyTrace foundation status, module name, and runtime.
+    - key: find_similar_incidents
+      name: Find similar incidents
+      function: find-similar-fn
+      actionVerb: GET
+      description: Read-only action that retrieves and ranks similar historical Jira incidents for an incident issue key.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Key of the current Jira incident to analyze (for example ITS-6258).
+    - key: get_linked_corrective_actions
+      name: Get linked corrective actions
+      function: linked-actions-fn
+      actionVerb: GET
+      description: Read-only action that retrieves corrective actions explicitly linked to matched historical incidents.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Key of the current Jira incident whose matched history should be checked for linked corrective actions.
+    - key: summarize_remediation_evidence
+      name: Summarize remediation evidence
+      function: remediation-summary-fn
+      actionVerb: GET
+      description: Read-only action returning combined incident similarity evidence, missing-data limitations, and verified linked corrective actions.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Key of the Jira incident to inspect.
 
   function:
     - key: health-resolver
       handler: index.handler
     - key: foundation-action
       handler: index.foundationStatusAction
+    - key: find-similar-fn
+      handler: index.findSimilarIncidentsAction
+    - key: linked-actions-fn
+      handler: index.getLinkedCorrectiveActionsAction
+    - key: remediation-summary-fn
+      handler: index.summarizeRemediationEvidenceAction
 
 resources:
   - key: main
