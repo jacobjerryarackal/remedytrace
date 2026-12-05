@@ -266,7 +266,7 @@ describe('Phase 5 Jira sample data loader & matcher parity', () => {
     expect(firstRun.correctiveActionsCreated).toBe(7);
     expect(firstRun.correctiveActionsReused).toBe(0);
     expect(firstRun.linksCreated).toBe(7);
-    expect(firstRun.transitionsApplied).toBe(3);
+    expect(firstRun.transitionsApplied).toBe(18); // 15 resolved sample incidents + 3 completed corrective actions
     expect(env.store.size).toBe(32);
 
     const allStored = Array.from(env.store.values());
@@ -275,6 +275,10 @@ describe('Phase 5 Jira sample data loader & matcher parity', () => {
 
     expect(incidents).toHaveLength(25);
     expect(actions).toHaveLength(7);
+    expect(incidents.filter((i) => i.statusCategoryKey === 'done')).toHaveLength(15);
+    expect(incidents.filter((i) => i.statusCategoryKey !== 'done')).toHaveLength(10);
+    expect(incidents.every((i) => (i.description ?? '').includes('[remedytrace-demo-chronology'))).toBe(true);
+    expect(actions.every((a) => (a.description ?? '').includes('[remedytrace-demo-chronology'))).toBe(true);
     expect(allStored.every((i) => i.labels.includes('remedytrace-demo'))).toBe(true);
     expect(allStored.every((i) => i.summary.includes('[DEMO]'))).toBe(true);
     expect(incidents.some((i) => i.labels.includes('svc-checkout-api'))).toBe(true);
@@ -593,6 +597,32 @@ describe('Phase 5 Jira sample data loader & matcher parity', () => {
 
     expect(bulkRes.createdKeys).toEqual(['MOBL-201']);
     expect(bulkRes.errors).toEqual([]);
+    expect(bulkRes.warnings?.some((w) => w.includes('duedate'))).toBe(true);
     expect(calls).toHaveLength(2);
+  });
+
+  test('reports warning when status-transitions step finds no Done transition in workflow', async () => {
+    const env = createStatefulMockJiraEnvironment({ hasIncidentIssueType: false });
+    await runSampleLoadStep({
+      projectKey: 'MOBL',
+      step: 'incident-batch-1',
+      actorAccountId: 'acct-1',
+      gateway: env.gateway,
+    });
+    const noDoneGateway: JiraSampleDataGateway = {
+      ...env.gateway,
+      async transitionIssueToDone() {
+        return false;
+      },
+    };
+    const res = await runSampleLoadStep({
+      projectKey: 'MOBL',
+      step: 'status-transitions',
+      actorAccountId: 'acct-1',
+      gateway: noDoneGateway,
+    });
+    expect(res.createdCount).toBe(0);
+    expect(res.warnings && res.warnings.length > 0).toBe(true);
+    expect(res.warnings?.[0]).toContain('Jira workflow has no Done transition for MOBL-101');
   });
 });

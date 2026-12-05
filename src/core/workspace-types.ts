@@ -14,6 +14,7 @@ export interface WorkspaceIncidentRecord {
   labels: string[];
   components: string[];
   created: string | null;
+  simulatedOccurredAt?: string | null;
   projectKey: string | null;
   missingFields: string[];
   isSyntheticDemo: boolean;

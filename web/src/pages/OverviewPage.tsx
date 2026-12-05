@@ -14,7 +14,7 @@ import {
   ActionStatusBadge,
   JiraExternalLink,
   TierBadge,
-  formatShortDate,
+  formatDisplayDate,
 } from '@/components/shared';
 
 export function OverviewPage({
@@ -212,7 +212,7 @@ export function OverviewPage({
                 </div>
                 <p className="mt-3 font-mono text-xs text-inkSubtle">
                   {showcase.incident.components.join(', ') || 'No component'} ·{' '}
-                  {formatShortDate(showcase.incident.created)}
+                  {formatDisplayDate(showcase.incident.created, showcase.incident.simulatedOccurredAt)}
                 </p>
               </div>
 
@@ -249,7 +249,7 @@ export function OverviewPage({
                   </p>
                 </div>
                 <p className="mt-3 font-mono text-xs text-inkSubtle">
-                  Occurred {formatShortDate(showcase.topMatch.created)}
+                  Occurred {formatDisplayDate(showcase.topMatch.created, showcase.topMatch.simulatedOccurredAt)}
                 </p>
               </div>
 
@@ -304,7 +304,7 @@ export function OverviewPage({
                         <dt className="text-inkSubtle">Days open</dt>
                         <dd className="font-mono tabular-nums font-medium text-ink">
                           {showcase.primaryAction.ageDays !== null
-                            ? `${showcase.primaryAction.ageDays}d open`
+                            ? `${showcase.primaryAction.ageDays}d open${showcase.primaryAction.isSimulatedChronology ? ' (simulated)' : ''}`
                             : 'N/A'}
                         </dd>
                       </div>

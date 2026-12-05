@@ -11,6 +11,36 @@ export type RovoLookupErrorType =
   | 'RATE_LIMITED'
   | 'API_ERROR';
 
+export type RovoResultCategory =
+  | 'verified-match'
+  | 'no-earlier-candidates'
+  | 'insufficient-evidence'
+  | 'not-incident'
+  | 'lookup-failed';
+
+function classifyRovoResultCategory(analysis: LiveIssueAnalysis): RovoResultCategory {
+  switch (analysis.assessment.analysisStatus) {
+    case 'matched':
+      return 'verified-match';
+    case 'no-historical-incidents':
+      return 'no-earlier-candidates';
+    case 'not-eligible':
+      return 'not-incident';
+    case 'no-match':
+    default:
+      return 'insufficient-evidence';
+  }
+}
+
+function detectSimulatedSampleData(analysis: LiveIssueAnalysis): boolean {
+  if (analysis.assessment.simulatedOccurredAt) return true;
+  return analysis.matches.some(
+    (m) =>
+      Boolean(m.simulatedOccurredAt) ||
+      m.correctiveActions.some((a) => Boolean(a.isSimulatedChronology || a.isDueDateSimulated)),
+  );
+}
+
 const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 export function isValidJiraIssueKey(issueKey: string | null): boolean {
@@ -49,6 +79,7 @@ export function buildRovoLookupFailure(options: {
   ok: false;
   lookupFailed: true;
   analysisStatus: 'lookup-failed';
+  resultCategory: 'lookup-failed';
   errorType: RovoLookupErrorType;
   issueKey: string | null;
   error: string;
@@ -93,6 +124,7 @@ export function buildRovoLookupFailure(options: {
     analysisStatus: 'lookup-failed',
     errorType,
     issueKey: options.issueKey,
+    resultCategory: 'lookup-failed' as const,
     error: detail,
   };
 }
@@ -104,6 +136,7 @@ function validateKeyOrFailure(
   ok: false;
   lookupFailed: true;
   analysisStatus: 'lookup-failed';
+  resultCategory: 'lookup-failed';
   errorType: 'INVALID_ISSUE_KEY';
   issueKey: string | null;
   error: string;
@@ -116,6 +149,7 @@ function validateKeyOrFailure(
       ok: false,
       lookupFailed: true,
       analysisStatus: 'lookup-failed',
+      resultCategory: 'lookup-failed' as const,
       errorType: 'INVALID_ISSUE_KEY',
       issueKey: null,
       error: missingMessage,
@@ -126,9 +160,10 @@ function validateKeyOrFailure(
       ok: false,
       lookupFailed: true,
       analysisStatus: 'lookup-failed',
+      resultCategory: 'lookup-failed' as const,
       errorType: 'INVALID_ISSUE_KEY',
       issueKey,
-      error: `Invalid Jira issue key "${issueKey}". Expected PROJECT-123 format (for example MOBL-174).`,
+      error: `Invalid Jira issue key "${issueKey}". Expected standard PROJECT-123 format.`,
     };
   }
   return null;
@@ -148,14 +183,24 @@ export async function executeFindSimilarIncidents(
 
   try {
     const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource });
+    const resultCategory = classifyRovoResultCategory(analysis);
+    const isSimulatedSampleData = detectSimulatedSampleData(analysis);
     return {
       ok: true,
       lookupFailed: false,
+      sourceAction: 'find_similar_incidents' as const,
+      resultCategory,
+      isSimulatedSampleData,
+      chronologyNote: isSimulatedSampleData
+        ? 'Sample fixtures carry simulated chronological timestamps and corrective-action ages for ordering/testing; actualCreatedAt retains the real Jira creation timestamp.'
+        : undefined,
       error: undefined as string | undefined,
       errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
       summary: analysis.assessment.summary,
       issueType: analysis.assessment.issueType,
+      actualCreatedAt: analysis.assessment.created ?? null,
+      simulatedOccurredAt: analysis.assessment.simulatedOccurredAt ?? null,
       eligible: analysis.assessment.eligibility.eligible,
       eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       eligibilityReason: analysis.assessment.eligibility.reason,
@@ -169,6 +214,9 @@ export async function executeFindSimilarIncidents(
         summary: m.summary,
         status: m.status,
         created: m.created,
+        actualCreatedAt: m.created,
+        simulatedOccurredAt: m.simulatedOccurredAt ?? null,
+        isSimulatedChronology: Boolean(m.simulatedOccurredAt),
         tier: m.tier,
         similarityScore: m.score,
         evidenceReasons: m.explanation.reasons,
@@ -207,6 +255,8 @@ export async function executeGetLinkedCorrectiveActions(
       issueKey: issueKey!,
       dataSource,
     });
+    const resultCategory = classifyRovoResultCategory(analysis);
+    const isSimulatedSampleData = detectSimulatedSampleData(analysis);
     const linkedActions = analysis.matches.flatMap((m) =>
       m.correctiveActions.map((action) => ({
         actionKey: action.issueKey,
@@ -217,7 +267,12 @@ export async function executeGetLinkedCorrectiveActions(
         isOverdue: action.isOverdue,
         assignee: action.assignee ?? 'Unassigned',
         dueDate: action.dueDate,
+        isDueDateSimulated: Boolean(action.isDueDateSimulated),
         created: action.created,
+        actualCreatedAt: action.created,
+        simulatedOpenedAt: action.simulatedOpenedAt ?? null,
+        ageDays: action.ageDays ?? null,
+        isSimulatedAge: Boolean(action.isSimulatedChronology),
         relationshipType: action.relationshipType,
         linkedHistoricalIncidentKey: action.linkedHistoricalIncidentKey,
         matchTier: m.tier,
@@ -227,12 +282,19 @@ export async function executeGetLinkedCorrectiveActions(
     return {
       ok: true,
       lookupFailed: false,
+      sourceAction: 'get_linked_corrective_actions' as const,
+      resultCategory,
+      isSimulatedSampleData,
+      chronologyNote: isSimulatedSampleData
+        ? 'Sample corrective actions carry simulated opened/due timestamps for age testing; actualCreatedAt retains the real Jira creation timestamp.'
+        : undefined,
       error: undefined as string | undefined,
       errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
       eligible: analysis.assessment.eligibility.eligible,
       eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       analysisStatus: analysis.assessment.analysisStatus,
+      evaluatedCandidateCount: analysis.assessment.evaluatedCandidateCount,
       matchedHistoricalIncidentKeys: analysis.matches.map((m) => m.historicalIssueKey),
       linkedActionsCount: linkedActions.length,
       unfinishedActionsCount: linkedActions.filter((a) => a.isUnfinished).length,
@@ -266,14 +328,24 @@ export async function executeSummarizeRemediationEvidence(
 
   try {
     const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource });
+    const resultCategory = classifyRovoResultCategory(analysis);
+    const isSimulatedSampleData = detectSimulatedSampleData(analysis);
     return {
       ok: true,
       lookupFailed: false,
+      sourceAction: 'summarize_remediation_evidence' as const,
+      resultCategory,
+      isSimulatedSampleData,
+      chronologyNote: isSimulatedSampleData
+        ? 'Sample fixtures carry simulated chronological timestamps and corrective-action ages; real Jira creation timestamps remain unchanged.'
+        : undefined,
       error: undefined as string | undefined,
       errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
       summary: analysis.assessment.summary,
       issueType: analysis.assessment.issueType,
+      actualCreatedAt: analysis.assessment.created ?? null,
+      simulatedOccurredAt: analysis.assessment.simulatedOccurredAt ?? null,
       eligible: analysis.assessment.eligibility.eligible,
       eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       eligibilityReason: analysis.assessment.eligibility.reason,
@@ -285,6 +357,9 @@ export async function executeSummarizeRemediationEvidence(
         'Similarity between incidents is computed deterministically from text/metadata overlap; corrective actions are strictly verified via explicit Jira issue links or subtasks.',
       matchedIncidentsWithActions: analysis.matches.map((m) => ({
         historicalIssueKey: m.historicalIssueKey,
+        actualCreatedAt: m.created,
+        simulatedOccurredAt: m.simulatedOccurredAt ?? null,
+        isSimulatedChronology: Boolean(m.simulatedOccurredAt),
         tier: m.tier,
         similarityScore: m.score,
         matchedBecause: m.explanation.reasons,
@@ -294,8 +369,15 @@ export async function executeSummarizeRemediationEvidence(
           summary: a.summary,
           classification: a.classification,
           status: a.status,
+          isUnfinished: a.isUnfinished,
+          isOverdue: a.isOverdue,
           assignee: a.assignee ?? 'Unassigned',
           dueDate: a.dueDate,
+          isDueDateSimulated: Boolean(a.isDueDateSimulated),
+          actualCreatedAt: a.created,
+          simulatedOpenedAt: a.simulatedOpenedAt ?? null,
+          ageDays: a.ageDays ?? null,
+          isSimulatedAge: Boolean(a.isSimulatedChronology),
           relationshipType: a.relationshipType,
         })),
         correctiveActionsMessage: m.correctiveActionsMessage,

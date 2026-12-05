@@ -1,6 +1,13 @@
 import { DEMO_CORRECTIVE_ACTION_SEEDS } from './demo-workspace';
 import { GOLDEN_DATASET_FIXTURES } from './incident-intelligence';
 import type { DatasetIncidentFixture } from './incident-intelligence';
+import {
+  appendSampleChronologyMarker,
+  computeSimulatedDueDate,
+  computeSimulatedTimestamp,
+  formatActionChronologyMarker,
+  formatIncidentChronologyMarker,
+} from './sample-chronology';
 
 export const SAMPLE_DATA_LABEL = 'remedytrace-demo';
 export const SAMPLE_INCIDENT_LABEL = 'incident';
@@ -68,6 +75,7 @@ export interface CreateJiraIssuePayload {
 export interface BulkCreateIssueResult {
   createdKeys: string[];
   errors: Array<{ index: number; message: string }>;
+  warnings?: string[];
 }
 
 export interface JiraSampleDataGateway {
@@ -97,6 +105,7 @@ export interface SampleLoadStepResult {
   reusedCount: number;
   skippedCount: number;
   createdKeys: string[];
+  warnings?: string[];
   durationMs: number;
   message: string;
 }
@@ -114,6 +123,7 @@ export interface LoadSampleIncidentsResult {
   linksReused: number;
   transitionsApplied: number;
   createdKeys: string[];
+  warnings?: string[];
   stepTimingsMs: Partial<Record<SampleLoadStepId, number>>;
   message: string;
 }
@@ -378,8 +388,8 @@ function indexExistingSampleIssues(records: readonly ExistingSampleIssueRecord[]
 async function createBatchViaGateway(
   gateway: JiraSampleDataGateway,
   payloads: readonly CreateJiraIssuePayload[],
-): Promise<string[]> {
-  if (payloads.length === 0) return [];
+): Promise<{ createdKeys: string[]; warnings: string[] }> {
+  if (payloads.length === 0) return { createdKeys: [], warnings: [] };
 
   if (gateway.createIssuesBulk && payloads.length <= JIRA_BULK_CREATE_MAX_ITEMS) {
     const bulkResult = await gateway.createIssuesBulk(payloads);
@@ -391,7 +401,10 @@ async function createBatchViaGateway(
         `Partial failure in bulk issue creation (${bulkResult.createdKeys.length} created, ${bulkResult.errors.length} failed): ${bulkResult.errors[0].message}`,
       );
     }
-    return bulkResult.createdKeys;
+    return {
+      createdKeys: bulkResult.createdKeys,
+      warnings: bulkResult.warnings ?? [],
+    };
   }
 
   const createdKeys: string[] = [];
@@ -399,7 +412,7 @@ async function createBatchViaGateway(
     const created = await gateway.createIssue(payload);
     createdKeys.push(created.key);
   });
-  return createdKeys;
+  return { createdKeys, warnings: [] };
 }
 
 /**
@@ -410,8 +423,10 @@ export async function runSampleLoadStep(options: {
   step: SampleLoadStepId;
   actorAccountId: string | null;
   gateway: JiraSampleDataGateway;
+  nowIso?: string;
 }): Promise<SampleLoadStepResult> {
   const startedMs = Date.now();
+  const referenceNowIso = options.nowIso ?? new Date().toISOString();
   const projectKey = options.projectKey.trim().toUpperCase();
   if (!projectKey) {
     throw new Error('Please choose a Jira project before loading sample incidents.');
@@ -465,13 +480,24 @@ export async function runSampleLoadStep(options: {
             labels,
           },
         };
-        const adfDesc = buildAdfDescription(fixture.incident.description);
+        const simulatedOccurredAt = computeSimulatedTimestamp(
+          fixture.incident.created ?? referenceNowIso,
+          referenceNowIso,
+        );
+        const descWithChronology = appendSampleChronologyMarker(
+          fixture.incident.description,
+          formatIncidentChronologyMarker(simulatedOccurredAt),
+        );
+        const adfDesc = buildAdfDescription(descWithChronology);
         if (adfDesc) payload.fields.description = adfDesc;
         if (componentIds.length > 0) payload.fields.components = componentIds;
         payloadsToCreate.push(payload);
       }
 
-      const createdKeys = await createBatchViaGateway(options.gateway, payloadsToCreate);
+      const { createdKeys, warnings } = await createBatchViaGateway(
+        options.gateway,
+        payloadsToCreate,
+      );
       const durationMs = Date.now() - startedMs;
       return {
         step: options.step,
@@ -483,6 +509,7 @@ export async function runSampleLoadStep(options: {
         reusedCount,
         skippedCount: 0,
         createdKeys,
+        warnings,
         durationMs,
         message: `${options.step}: ${createdKeys.length} created, ${reusedCount} reused (${durationMs}ms).`,
       };
@@ -513,6 +540,17 @@ export async function runSampleLoadStep(options: {
           ...svcLabels,
         ]);
 
+        const simulatedOpenedAt = computeSimulatedTimestamp(seed.created, referenceNowIso);
+        const simulatedDueAt = seed.dueDate
+          ? computeSimulatedDueDate(seed.dueDate, referenceNowIso)
+          : null;
+        const actionDescAdf = buildAdfDescription(
+          appendSampleChronologyMarker(
+            null,
+            formatActionChronologyMarker(simulatedOpenedAt, simulatedDueAt),
+          ),
+        );
+
         const payload: CreateJiraIssuePayload = {
           fields: {
             project: { key: projectKey },
@@ -521,17 +559,21 @@ export async function runSampleLoadStep(options: {
             labels,
           },
         };
+        if (actionDescAdf) payload.fields.description = actionDescAdf;
         if (componentIds.length > 0) payload.fields.components = componentIds;
         if (seed.assignee !== null && options.actorAccountId) {
           payload.fields.assignee = { accountId: options.actorAccountId };
         }
-        if (seed.dueDate) {
-          payload.fields.duedate = seed.dueDate;
+        if (simulatedDueAt) {
+          payload.fields.duedate = simulatedDueAt;
         }
         payloadsToCreate.push(payload);
       }
 
-      const createdKeys = await createBatchViaGateway(options.gateway, payloadsToCreate);
+      const { createdKeys, warnings } = await createBatchViaGateway(
+        options.gateway,
+        payloadsToCreate,
+      );
       const durationMs = Date.now() - startedMs;
       return {
         step: options.step,
@@ -543,6 +585,7 @@ export async function runSampleLoadStep(options: {
         reusedCount,
         skippedCount: 0,
         createdKeys,
+        warnings,
         durationMs,
         message: `corrective-actions: ${createdKeys.length} created, ${reusedCount} reused (${durationMs}ms).`,
       };
@@ -614,10 +657,11 @@ export async function runSampleLoadStep(options: {
       };
     }
 
-    // status-transitions step
+    // status-transitions step: transition corrective actions AND incidents whose explicit fixture status is Resolved/Done
     let createdCount = 0;
     let reusedCount = 0;
     let skippedCount = 0;
+    const warnings: string[] = [];
 
     const toTransition: string[] = [];
     for (const seed of DEMO_CORRECTIVE_ACTION_SEEDS) {
@@ -634,12 +678,32 @@ export async function runSampleLoadStep(options: {
       toTransition.push(actionRecord.key);
     }
 
-    await runWithConcurrency(toTransition, 3, async (key) => {
+    for (const fixture of GOLDEN_DATASET_FIXTURES) {
+      const intendedStatus = (fixture.incident.status ?? '').trim().toLowerCase();
+      if (intendedStatus !== 'resolved' && intendedStatus !== 'done' && intendedStatus !== 'closed') {
+        continue;
+      }
+      const incRecord = incidentsBySummary.get(
+        normalizeSummaryKey(formatSampleSummary(fixture.incident.summary)),
+      );
+      if (!incRecord) {
+        skippedCount += 1;
+        continue;
+      }
+      if (incRecord.statusCategoryKey === 'done') {
+        reusedCount += 1;
+        continue;
+      }
+      toTransition.push(incRecord.key);
+    }
+
+    await runWithConcurrency(toTransition, 4, async (key) => {
       const done = await options.gateway.transitionIssueToDone(key);
       if (done) {
         createdCount += 1;
       } else {
         skippedCount += 1;
+        warnings.push(`Jira workflow has no Done transition for ${key}; status remained open.`);
       }
     });
 
@@ -654,6 +718,7 @@ export async function runSampleLoadStep(options: {
       reusedCount,
       skippedCount,
       createdKeys: [],
+      warnings,
       durationMs,
       message: `status-transitions: ${createdCount} transitioned, ${reusedCount} already done (${durationMs}ms).`,
     };
@@ -669,9 +734,11 @@ export async function loadSampleDataIntoJira(options: {
   projectKey: string;
   actorAccountId: string | null;
   gateway: JiraSampleDataGateway;
+  nowIso?: string;
 }): Promise<LoadSampleIncidentsResult> {
   const stepTimingsMs: Partial<Record<SampleLoadStepId, number>> = {};
   const createdKeys: string[] = [];
+  const warnings: string[] = [];
   let incidentIssueTypeUsed = '';
   let usedIncidentLabelFallback = false;
   let actionIssueTypeUsed = '';
@@ -689,12 +756,14 @@ export async function loadSampleDataIntoJira(options: {
       step,
       actorAccountId: options.actorAccountId,
       gateway: options.gateway,
+      nowIso: options.nowIso,
     });
     stepTimingsMs[step] = res.durationMs;
     incidentIssueTypeUsed = res.incidentIssueTypeUsed;
     usedIncidentLabelFallback = res.usedIncidentLabelFallback;
     actionIssueTypeUsed = res.actionIssueTypeUsed;
     createdKeys.push(...res.createdKeys);
+    if (res.warnings) warnings.push(...res.warnings);
 
     if (step === 'incident-batch-1' || step === 'incident-batch-2') {
       incidentsCreated += res.createdCount;
@@ -730,6 +799,7 @@ export async function loadSampleDataIntoJira(options: {
     linksReused,
     transitionsApplied,
     createdKeys,
+    ...(warnings.length > 0 ? { warnings: Array.from(new Set(warnings)) } : {}),
     stepTimingsMs,
     message,
   };

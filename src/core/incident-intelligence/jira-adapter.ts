@@ -1,3 +1,4 @@
+import { parseSampleChronologyFromDescription } from '../sample-chronology';
 import type { Incident, IncidentMetadata, IncidentProject } from './types';
 
 export const INCIDENT_JIRA_SEARCH_FIELDS = [
@@ -121,6 +122,7 @@ function extractLinkedIssueKeys(value: unknown): string[] {
 export function buildIncidentMetadata(
   incident: Pick<Incident, 'description' | 'components' | 'labels' | 'issueType' | 'created' | 'project'>,
   source: IncidentMetadata['source'],
+  simulatedOccurredAt?: string | null,
 ): IncidentMetadata {
   const missingFields: IncidentMetadata['missingFields'] = [];
   const hasDescription = Boolean(incident.description && incident.description.trim().length > 0);
@@ -142,6 +144,7 @@ export function buildIncidentMetadata(
     hasLabels,
     isComplete: missingFields.length === 0,
     missingFields,
+    ...(simulatedOccurredAt ? { simulatedOccurredAt } : {}),
   };
 }
 
@@ -163,7 +166,7 @@ export function mapJiraIssueToIncident(rawIssue: unknown): Incident {
   const fields = asRecord(issue.fields) ?? {};
 
   const summary = readOptionalString(fields.summary) ?? '';
-  const description = extractAdfPlainText(fields.description);
+  const rawDescription = extractAdfPlainText(fields.description);
   const issueType = readNameField(fields.issuetype);
   const status = readNameField(fields.status);
   const labels = readStringArray(fields.labels);
@@ -171,6 +174,8 @@ export function mapJiraIssueToIncident(rawIssue: unknown): Incident {
   const created = readOptionalString(fields.created);
   const project = extractProject(fields.project);
   const linkedIssueKeys = extractLinkedIssueKeys(fields.issuelinks);
+  const chronology = parseSampleChronologyFromDescription(rawDescription, labels);
+  const description = chronology.cleanDescription;
 
   const partial = {
     key,
@@ -188,6 +193,6 @@ export function mapJiraIssueToIncident(rawIssue: unknown): Incident {
 
   return {
     ...partial,
-    metadata: buildIncidentMetadata(partial, 'jira'),
+    metadata: buildIncidentMetadata(partial, 'jira', chronology.occurredAtIso),
   };
 }

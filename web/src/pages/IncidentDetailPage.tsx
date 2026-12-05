@@ -13,6 +13,7 @@ import {
   EmptyStatePanel,
   JiraExternalLink,
   TierBadge,
+  formatDisplayDate,
   formatShortDate,
 } from '@/components/shared';
 
@@ -172,10 +173,13 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                 </dd>
               </div>
               <div>
-                <dt className="text-inkSubtle">Created / Evaluated</dt>
+                <dt className="text-inkSubtle">
+                  {incident.simulatedOccurredAt ? 'Occurred / Jira created' : 'Created / Evaluated'}
+                </dt>
                 <dd className="mt-0.5 font-mono tabular-nums text-ink">
-                  {formatShortDate(incident.created)} · {analysis.assessment.evaluatedCandidateCount}{' '}
-                  candidates
+                  {formatDisplayDate(incident.created, incident.simulatedOccurredAt)}
+                  {incident.simulatedOccurredAt ? ` (Jira ${formatShortDate(incident.created)})` : ''} ·{' '}
+                  {analysis.assessment.evaluatedCandidateCount} candidates
                 </dd>
               </div>
             </dl>
@@ -266,9 +270,12 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-inkSubtle">Created</dt>
+                  <dt className="text-inkSubtle">
+                    {incident.simulatedOccurredAt ? 'Occurred · Jira created' : 'Created'}
+                  </dt>
                   <dd className="mt-0.5 font-mono tabular-nums text-ink">
-                    {formatShortDate(incident.created)}
+                    {formatDisplayDate(incident.created, incident.simulatedOccurredAt)}
+                    {incident.simulatedOccurredAt ? ` · Jira ${formatShortDate(incident.created)}` : ''}
                   </dd>
                 </div>
                 <div className="col-span-2">
@@ -328,9 +335,19 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-inkSubtle">Created · Score</dt>
-                  <dd className="mt-0.5 font-mono tabular-nums text-ink">
-                    {formatShortDate(activeMatch.created)} · {activeMatch.score.toFixed(4)}
+                  <dt className="text-inkSubtle">
+                    {activeMatch.simulatedOccurredAt ? 'Occurred · Score' : 'Created · Score'}
+                  </dt>
+                  <dd
+                    className="mt-0.5 font-mono tabular-nums text-ink"
+                    title={
+                      activeMatch.simulatedOccurredAt
+                        ? `Jira created: ${formatShortDate(activeMatch.created)}`
+                        : undefined
+                    }
+                  >
+                    {formatDisplayDate(activeMatch.created, activeMatch.simulatedOccurredAt)} ·{' '}
+                    {activeMatch.score.toFixed(4)}
                   </dd>
                 </div>
                 <div className="col-span-2">
@@ -447,7 +464,12 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                     </div>
                     <p className="mt-2 font-medium text-ink">{cleanDisplayTitle(act.summary)}</p>
                     <p className="mt-1.5 text-inkMuted">
-                      Owner: {act.assignee ?? 'Unassigned'} · Due: {formatShortDate(act.dueDate)}
+                      Owner: {act.assignee ?? 'Unassigned'}
+                      {act.ageDays !== null && act.ageDays !== undefined
+                        ? ` · ${act.ageDays}d open${act.isSimulatedChronology ? ' (simulated)' : ''}`
+                        : ''}{' '}
+                      · Due: {formatShortDate(act.dueDate)}
+                      {act.dueDate && act.isDueDateSimulated ? ' (simulated)' : ''}
                     </p>
                     <p className="mt-0.5 text-inkSubtle">
                       {act.relationshipType} → {act.linkedHistoricalIncidentKey}
@@ -464,7 +486,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                       <th className="px-3 py-2">Summary</th>
                       <th className="px-3 py-2">Status</th>
                       <th className="px-3 py-2">Assignee</th>
-                      <th className="px-3 py-2">Due date</th>
+                      <th className="px-3 py-2">Age / Due date</th>
                       <th className="px-3 py-2">Jira relationship</th>
                     </tr>
                   </thead>
@@ -489,7 +511,11 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                           {act.assignee ?? 'Unassigned'}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 font-mono tabular-nums text-inkMuted">
+                          {act.ageDays !== null && act.ageDays !== undefined
+                            ? `${act.ageDays}d${act.isSimulatedChronology ? ' (sim)' : ''} · `
+                            : ''}
                           {formatShortDate(act.dueDate)}
+                          {act.dueDate && act.isDueDateSimulated ? ' (simulated)' : ''}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
                           {act.relationshipType} → {act.linkedHistoricalIncidentKey}

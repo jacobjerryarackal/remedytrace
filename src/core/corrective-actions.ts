@@ -1,4 +1,6 @@
 import { classifyIncidentEligibility, type IncidentEligibilityConfig } from './incident-eligibility';
+import { extractAdfPlainText } from './incident-intelligence/jira-adapter';
+import { parseSampleChronologyFromDescription } from './sample-chronology';
 
 export type CorrectiveActionStatus =
   | 'Open'
@@ -33,6 +35,9 @@ export interface DiscoveredCorrectiveAction {
   assignee: string | null;
   dueDate: string | null;
   created: string | null;
+  simulatedOpenedAt?: string | null;
+  isSimulatedChronology?: boolean;
+  isDueDateSimulated?: boolean;
   relationshipType: string;
   linkedHistoricalIncidentKey: string;
 }
@@ -55,6 +60,7 @@ export const CORRECTIVE_ACTION_LABELS = [
 
 export const CORRECTIVE_ACTION_FETCH_FIELDS = [
   'summary',
+  'description',
   'status',
   'issuetype',
   'labels',
@@ -330,7 +336,14 @@ export function resolveLinkedCorrectiveActions(options: {
       classification === 'In progress' ||
       classification === 'Blocked';
 
-    const dueDate = readOptionalString(fields.duedate);
+    const actionLabels = Array.isArray(fields.labels)
+      ? fields.labels.map(readOptionalString).filter((l): l is string => l !== null)
+      : [];
+    const actionDescription = extractAdfPlainText(fields.description);
+    const chronology = parseSampleChronologyFromDescription(actionDescription, actionLabels);
+
+    const jiraDueDate = readOptionalString(fields.duedate);
+    const dueDate = jiraDueDate ?? chronology.dueAtDate;
     const dueMs = dueDate ? Date.parse(dueDate) : Number.NaN;
     // Never assume an unfinished task without an explicit due date is overdue.
     const isOverdue = Boolean(
@@ -354,6 +367,13 @@ export function resolveLinkedCorrectiveActions(options: {
       assignee,
       dueDate,
       created: readOptionalString(fields.created),
+      ...(chronology.openedAtIso
+        ? {
+            simulatedOpenedAt: chronology.openedAtIso,
+            isSimulatedChronology: true,
+          }
+        : {}),
+      ...(!jiraDueDate && chronology.dueAtDate ? { isDueDateSimulated: true } : {}),
       relationshipType: rel.relationshipType,
       linkedHistoricalIncidentKey: options.historicalIncidentKey,
     });

@@ -213,6 +213,7 @@ export default function App() {
                   reusedCount: res.reusedCount,
                   durationMs: res.durationMs,
                   detail: res.message,
+                  warnings: res.warnings ?? [],
                 }
               : s,
           );

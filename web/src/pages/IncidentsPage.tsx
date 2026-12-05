@@ -5,7 +5,7 @@ import type { WorkspaceSnapshot } from '@core/workspace-types';
 import { cleanDisplayTitle } from '@core/workspace-view-helpers';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { EmptyStatePanel, TierBadge, formatShortDate } from '@/components/shared';
+import { EmptyStatePanel, TierBadge, formatDisplayDate, formatShortDate } from '@/components/shared';
 
 type IncidentFilter = 'all' | 'matched' | 'unmatched' | 'incomplete';
 
@@ -112,7 +112,7 @@ export function IncidentsPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                   <th className="px-4 py-2.5">Top historical match</th>
                   <th className="px-4 py-2.5">Why it matched / Limitations</th>
                   <th className="px-4 py-2.5">Linked actions</th>
-                  <th className="px-4 py-2.5">Created</th>
+                  <th className="px-4 py-2.5">Occurred</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-borderHairline">
@@ -199,8 +199,15 @@ export function IncidentsPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                           <span className="text-inkSubtle">None linked</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-inkMuted">
-                        {formatShortDate(inc.created)}
+                      <td
+                        className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-inkMuted"
+                        title={
+                          inc.simulatedOccurredAt
+                            ? `Jira created: ${formatShortDate(inc.created)}`
+                            : undefined
+                        }
+                      >
+                        {formatDisplayDate(inc.created, inc.simulatedOccurredAt)}
                       </td>
                     </tr>
                   );

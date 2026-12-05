@@ -214,6 +214,58 @@ describe('issue panel context and resolver loading', () => {
     expect(warning).toContain('Unassigned');
     expect(warning).toContain('10d open');
     expect(warning).toContain('Overdue');
+    expect(warning).not.toContain('(simulated)');
+
+    const simWarning = findUnfinishedWarning(
+      [
+        {
+          historicalIssueKey: 'MOBL-10',
+          historicalIssueUrl: '/browse/MOBL-10',
+          summary: '[DEMO] HikariPool-1 starvation',
+          status: 'Done',
+          created: '2026-12-05T00:00:00.000Z',
+          simulatedOccurredAt: '2026-09-12T00:00:00.000Z',
+          score: 0.4964,
+          tier: 'Possible',
+          evidence: {
+            signals: [],
+            contributingFields: ['components'],
+            missingDataLimitations: [],
+          },
+          explanation: {
+            headline: 'Possible match',
+            reasons: ['Same component checkout-api'],
+            limitations: [],
+          },
+          correctiveActions: [
+            {
+              issueKey: 'MOBL-42',
+              issueUrl: '/browse/MOBL-42',
+              summary: '[DEMO] Enforce Postgres idle timeout',
+              status: 'Open',
+              statusCategory: 'To Do',
+              classification: 'Open',
+              classificationBasis: 'explicit-label',
+              isUnfinished: true,
+              isOverdue: true,
+              assignee: null,
+              dueDate: '2026-10-01',
+              created: '2026-12-05T00:00:00.000Z',
+              simulatedOpenedAt: '2026-11-25T00:00:00.000Z',
+              isSimulatedChronology: true,
+              isDueDateSimulated: true,
+              ageDays: 10,
+              relationshipType: 'is blocked by',
+              linkedHistoricalIncidentKey: 'MOBL-10',
+            },
+          ],
+          correctiveActionsMessage: '1 linked action',
+          inaccessibleLinkedKeys: [],
+        },
+      ],
+      '2026-12-05T00:00:00.000Z',
+    );
+    expect(simWarning).toContain('10d open (simulated)');
   });
 
   it('navigates to RemedyTrace full view via router module navigation', async () => {

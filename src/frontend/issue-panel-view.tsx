@@ -227,10 +227,23 @@ function formatDateLabel(iso: string | null): string {
   return new Date(parsed).toISOString().slice(0, 10);
 }
 
-function formatDaysOpenLabel(createdIso: string | null, nowIso: string): string {
-  const days = computeAgeDays(createdIso, nowIso);
+function formatMatchDateLabel(match: LiveMatchedHistoricalIncident): string {
+  if (match.simulatedOccurredAt) {
+    return `Occurred: ${formatDateLabel(match.simulatedOccurredAt)} (simulated, Jira created: ${formatDateLabel(match.created)})`;
+  }
+  return `Created: ${formatDateLabel(match.created)}`;
+}
+
+function formatDaysOpenLabel(
+  action: LiveMatchedHistoricalIncident['correctiveActions'][number],
+  nowIso: string,
+): string {
+  const days =
+    action.ageDays !== null && action.ageDays !== undefined
+      ? action.ageDays
+      : computeAgeDays(action.simulatedOpenedAt ?? action.created, nowIso);
   if (days === null) return 'Age N/A';
-  return `${days}d open`;
+  return `${days}d open${action.isSimulatedChronology ? ' (simulated)' : ''}`;
 }
 
 export function findUnfinishedWarning(
@@ -240,8 +253,14 @@ export function findUnfinishedWarning(
   for (const match of matches) {
     const firstUnfinished = match.correctiveActions.find((a) => a.isUnfinished);
     if (firstUnfinished) {
-      const days = computeAgeDays(firstUnfinished.created, nowIso);
-      const ageLabel = days !== null ? `, ${days}d open` : '';
+      const days =
+        firstUnfinished.ageDays !== null && firstUnfinished.ageDays !== undefined
+          ? firstUnfinished.ageDays
+          : computeAgeDays(firstUnfinished.simulatedOpenedAt ?? firstUnfinished.created, nowIso);
+      const ageLabel =
+        days !== null
+          ? `, ${days}d open${firstUnfinished.isSimulatedChronology ? ' (simulated)' : ''}`
+          : '';
       return (
         `Resembles ${match.historicalIssueKey} (${match.tier} match). ` +
         `Linked corrective action ${firstUnfinished.issueKey} (${cleanDisplayTitle(firstUnfinished.summary)}) is ` +
@@ -410,7 +429,7 @@ export const IssuePanelPage = ({
                 </Text>
                 <Lozenge appearance={tierAppearance(match.tier)}>{match.tier}</Lozenge>
                 {match.status && <Lozenge appearance="default">{match.status}</Lozenge>}
-                <Text>{`Score ${match.score.toFixed(4)} | Created: ${formatDateLabel(match.created)}`}</Text>
+                <Text>{`Score ${match.score.toFixed(4)} | ${formatMatchDateLabel(match)}`}</Text>
                 <Link href={match.historicalIssueUrl} openNewTab>
                   Open issue
                 </Link>
@@ -495,9 +514,9 @@ export const IssuePanelPage = ({
                           key: 'age',
                           content: (
                             <Text>
-                              {`${formatDaysOpenLabel(action.created, effectiveNowIso)} | Due: ${formatDateLabel(
+                              {`${formatDaysOpenLabel(action, effectiveNowIso)} | Due: ${formatDateLabel(
                                 action.dueDate,
-                              )}`}
+                              )}${action.dueDate && action.isDueDateSimulated ? ' (simulated)' : ''}`}
                             </Text>
                           ),
                         },
@@ -523,7 +542,9 @@ export const IssuePanelPage = ({
           title={
             assessment.analysisStatus === 'not-eligible'
               ? 'Not classified as an incident'
-              : 'No strong match found'
+              : assessment.analysisStatus === 'no-historical-incidents'
+                ? 'No earlier historical incidents'
+                : 'No strong match found'
           }
           actions={<Button onClick={handleOpenFullView}>Open full view</Button>}
         >

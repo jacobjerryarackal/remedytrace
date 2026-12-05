@@ -1,0 +1,91 @@
+# RemedyTrace Assistant — Agent & Chronology Verification Guide
+
+This guide explains how to test **RemedyTrace Assistant** (Rovo agent) and verified incident chronology behavior in Jira without modifying the deterministic matching engine or relying on hardcoded Jira issue keys.
+
+## Important Distinctions
+
+- **RemedyTrace Rovo Actions Are Strictly Read-Only (`actionVerb: GET`)**: The Rovo agent inspects Jira through `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, and `get_foundation_status`. It never creates, edits, transitions, or comments on Jira issues.
+- **Simulated Sample Chronology vs. Real Jira Creation Dates**: Sample fixtures carrying the `remedytrace-demo` label include explicit simulated chronology markers (`occurredAt`, `openedAt`, `dueAt`) dynamically placed inside the 365-day search window so chronological precedent and corrective-action age reflect realistic incident history even when all sample issues are loaded on the same day. Real Jira `fields.created` timestamps remain intact, and UI/Rovo responses mark sample dates and ages as `(simulated)`. Unlabeled real Jira issues never use simulated chronology.
+- **Expected vs. Verified Behavior**: Automated offline tests verify all Rovo action executors (`src/core/rovo-actions-core.ts`), live workspace/panel adapters, and prompt constraints in `manifest.yml`. Live Rovo conversation phrasing also depends on Atlassian's Rovo runtime executing the deployed agent instructions.
+
+---
+
+## Discovering Current Issue Keys Before Testing
+
+Do not assume static issue keys across environments. Before running interactive Rovo prompts in Jira:
+
+1. Open **RemedyTrace** from Jira Apps (or inspect your target project's issue list).
+2. Identify:
+   - **A later sample incident with a recurring match**: open the **Incidents** tab (or Overview's **Top recurring match**) and copy the key of an open recurring sample incident (summary contains `[DEMO]`, e.g., checkout confirmation timeouts or session token validation spike).
+   - **The earliest sample incident**: open **Incidents**, sort or inspect the oldest occurred `(simulated)` sample incident with status **Done** / **Resolved** and no later-dated dependencies (the first origin fixture in the sample corpus).
+   - **An invalid / nonexistent key** for error handling checks (for example, a nonexistent high number such as `PROJECT-999999` in an accessible project, plus a syntactically invalid string such as `not-a-key`).
+
+---
+
+## Verification Scenarios
+
+### Scenario A — Later Sample Incident With Earlier Precedent & Unfinished Action
+
+- **Target issue**: Key of a later `[DEMO]` recurring incident whose earlier match has a linked open/overdue corrective action.
+- **Suggested prompt**:
+  > `For <LATER_SAMPLE_INCIDENT_KEY>, use RemedyTrace to find similar earlier incidents, list linked corrective actions, and summarize why it matched.`
+- **Expected RemedyTrace action output**:
+  - `ok: true`, `lookupFailed: false`, `resultCategory: "verified-match"`, `isSimulatedSampleData: true`
+  - Returns `matches[]` containing only chronologically earlier incident key(s), exact score, tier, and contributing fields.
+  - Lists explicit Jira corrective action key(s) with status, assignee (or `Unassigned`), simulated `ageDays` (`isSimulatedAge: true`), and simulated `dueDate` (`isDueDateSimulated: true`).
+- **Expected Rovo response behavior**:
+  - Opens with a concise 1–2 sentence summary citing the exact returned Jira keys.
+  - States why the incidents matched (components/service labels, tokens) and clarifies that similarity is resemblance, not causation.
+  - Identifies corrective-action links via Jira issue links/subtasks and marks sample dates/ages as simulated demo fixtures rather than real production outages.
+  - Contains clean Markdown only (no raw HTML tags such as `<details>` or `<summary>`).
+
+---
+
+### Scenario B — Earliest Sample Incident (Zero Earlier Candidates)
+
+- **Target issue**: Key of the chronologically earliest `[DEMO]` origin incident (simulated occurrence predates all other sample incidents).
+- **Suggested prompt**:
+  > `Check <EARLIEST_SAMPLE_INCIDENT_KEY> with RemedyTrace for earlier similar incidents and linked corrective actions.`
+- **Expected RemedyTrace action output**:
+  - `ok: true`, `lookupFailed: false`, `analysisStatus: "no-historical-incidents"`, `resultCategory: "no-earlier-candidates"`, `evaluatedCandidateCount: 0`, `matches: []`
+  - Later-dated sample incidents (even though created in Jira within seconds of the earliest issue) are excluded by effective chronology comparison.
+- **Expected Rovo response behavior**:
+  - Opens directly stating no earlier incident candidates were found for `<EARLIEST_SAMPLE_INCIDENT_KEY>` (the earliest recorded incident in the window).
+  - Does **not** report a Jira lookup failure.
+  - Does **not** fall back to generic Jira text search to invent matches from newer issues.
+
+---
+
+### Scenario C — Valid Format Key That Does Not Exist (Deleted / Stale / Missing Issue)
+
+- **Target issue**: Valid `PROJECT-123` format key that does not exist in Jira (for example `<PROJECT>-999999`).
+- **Suggested prompt**:
+  > `Run RemedyTrace similarity analysis on <PROJECT>-999999.`
+- **Expected RemedyTrace action output**:
+  - `ok: false`, `lookupFailed: true`, `analysisStatus: "lookup-failed"`, `resultCategory: "lookup-failed"`, `errorType: "ISSUE_NOT_FOUND"`
+  - Explicit error detail noting Jira returned HTTP 404 (`Not Found`).
+- **Expected Rovo response behavior**:
+  - Clearly states that lookup of `<PROJECT>-999999` failed because Jira could not find the issue (deleted, moved, or inaccessible).
+  - Never phrases this as "no matching historical incidents exist" and never substitutes a guessed issue key.
+
+---
+
+### Scenario D — Malformed / Invalid Issue Key Input
+
+- **Target issue**: Non-Jira key string such as `checkout-timeout` or missing key.
+- **Suggested prompt**:
+  > `Find similar incidents in RemedyTrace for invalid-issue-ref.`
+- **Expected RemedyTrace action output**:
+  - Rejected prior to Jira network call: `ok: false`, `lookupFailed: true`, `analysisStatus: "lookup-failed"`, `resultCategory: "lookup-failed"`, `errorType: "INVALID_ISSUE_KEY"` with format guidance (`PROJECT-123`).
+- **Expected Rovo response behavior**:
+  - Clearly reports that the key format is invalid and asks for a standard `PROJECT-123` Jira issue key without fabricating matches or Jira lookups.
+
+---
+
+## Automated vs. Live Verification Status
+
+| Check Layer | Status | What It Verifies |
+|---|---|---|
+| Jest unit/integration tests (`tests/sample-chronology.test.ts`, `tests/rovo-lookup.test.ts`, `tests/sample-data-loader.test.ts`) | Verified automatically in CI/local suite | Chronology marker parsing, 365-day dynamic shift, chronological precedent ordering (`no-earlier-candidates`), Rovo action payloads (`resultCategory`, `isSimulatedSampleData`, simulated age), 404/403/429/invalid-key error paths, and `manifest.yml` prompt rule compliance (no HTML, no hardcoded keys) |
+| Offline golden evaluation (`npm run eval`) | Verified automatically | Deterministic precision, recall, and 0 decoy false positives unchanged (`dataset.ts` / `matcher.ts` untouched) |
+| Interactive Rovo chat in Jira | User / judge verification against deployed dev/prod Jira site | Live LLM adherence to Rovo agent instructions when conversing in Jira |

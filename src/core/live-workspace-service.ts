@@ -1,4 +1,5 @@
 import {
+  CORRECTIVE_ACTION_FETCH_FIELDS,
   extractExplicitIssueRelationships,
   resolveLinkedCorrectiveActions,
 } from './corrective-actions';
@@ -19,6 +20,8 @@ import {
   type MatchingConfig,
 } from './incident-intelligence';
 import {
+  getEffectiveChronologyIso,
+  isCandidateChronologicallyBefore,
   LIVE_CANDIDATE_FIELDS,
   LIVE_HISTORY_MAX_PAGES,
   LIVE_HISTORY_MAX_RESULTS,
@@ -113,15 +116,9 @@ export async function buildLiveWorkspaceSnapshot(options: {
   const laterRecurrencesByHistKey = new Map<string, string[]>();
 
   for (const current of eligibleIncidents) {
-    const curMs = current.created ? Date.parse(current.created) : Number.NaN;
-    const pool = eligibleIncidents.filter((other) => {
-      if (other.key === current.key) return false;
-      if (Number.isNaN(curMs) || !other.created) return true;
-      const otherMs = Date.parse(other.created);
-      if (Number.isNaN(otherMs)) return true;
-      if (otherMs !== curMs) return otherMs < curMs;
-      return other.key.localeCompare(current.key, undefined, { numeric: true }) < 0;
-    });
+    const pool = eligibleIncidents.filter((other) =>
+      isCandidateChronologicallyBefore(other, current),
+    );
 
     if (pool.length === 0) {
       matchesByIncidentKey.set(current.key, {
@@ -172,16 +169,10 @@ export async function buildLiveWorkspaceSnapshot(options: {
 
   const fetchedLinked =
     linkedKeysToFetch.size > 0
-      ? await options.dataSource.fetchIssuesByKeys(Array.from(linkedKeysToFetch), [
-          'summary',
-          'status',
-          'issuetype',
-          'labels',
-          'assignee',
-          'duedate',
-          'created',
-          'project',
-        ])
+      ? await options.dataSource.fetchIssuesByKeys(
+          Array.from(linkedKeysToFetch),
+          CORRECTIVE_ACTION_FETCH_FIELDS,
+        )
       : new Map<string, RawJiraIssue>();
 
   const actionsByHistKey = new Map<
@@ -209,7 +200,7 @@ export async function buildLiveWorkspaceSnapshot(options: {
       const rec: WorkspaceRemediationRecord = {
         ...action,
         issueUrl: `/browse/${encodeURIComponent(action.issueKey)}`,
-        ageDays: computeAgeDays(action.created, nowMs),
+        ageDays: computeAgeDays(action.simulatedOpenedAt ?? action.created, nowMs),
         service: extractPrimaryService(inc),
         linkedHistoricalIncidentSummary: inc.summary,
         laterRecurrenceKeys: laterKeys,
@@ -252,6 +243,7 @@ export async function buildLiveWorkspaceSnapshot(options: {
         summary: hist?.summary ?? m.historicalIncidentKey,
         status: hist?.status ?? null,
         created: hist?.created ?? null,
+        simulatedOccurredAt: hist?.metadata?.simulatedOccurredAt ?? null,
         score: m.score,
         tier: m.tier as 'Strong' | 'Possible',
         evidence: m.evidence,
@@ -294,6 +286,7 @@ export async function buildLiveWorkspaceSnapshot(options: {
       labels: inc.labels,
       components: inc.components,
       created: inc.created,
+      simulatedOccurredAt: inc.metadata?.simulatedOccurredAt ?? null,
       projectKey: inc.project?.key ?? null,
       missingFields: inc.metadata?.missingFields ?? [],
       isSyntheticDemo: false,
@@ -304,6 +297,8 @@ export async function buildLiveWorkspaceSnapshot(options: {
           summary: inc.summary,
           issueType: inc.issueType,
           status: inc.status,
+          created: inc.created,
+          simulatedOccurredAt: inc.metadata?.simulatedOccurredAt ?? null,
           eligibility,
           analysisStatus,
           algorithmVersion: matchingConfig.algorithmVersion,
@@ -319,6 +314,14 @@ export async function buildLiveWorkspaceSnapshot(options: {
       },
     };
   });
+
+  // Sort newest effective incident chronology first (preserves real Jira created timestamp on record)
+  const incidentOrderMap = new Map<string, string | null>(
+    eligibleIncidents.map((inc) => [inc.key, getEffectiveChronologyIso(inc)]),
+  );
+  workspaceIncidents.sort((a, b) =>
+    (incidentOrderMap.get(b.key) ?? '').localeCompare(incidentOrderMap.get(a.key) ?? ''),
+  );
 
   const remediationActions = Array.from(uniqueRemediationMap.values()).sort(
     (a, b) =>

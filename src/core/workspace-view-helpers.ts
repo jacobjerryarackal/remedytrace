@@ -25,6 +25,10 @@ export interface ShowcaseMatchAction {
   isOverdue: boolean;
   assignee: string | null;
   dueDate: string | null;
+  created: string | null;
+  simulatedOpenedAt?: string | null;
+  isSimulatedChronology?: boolean;
+  isDueDateSimulated?: boolean;
   ageDays: number | null;
   relationshipType: string;
   linkedHistoricalIncidentKey: string;
@@ -118,7 +122,13 @@ export function selectTopRecurringShowcase(
       isOverdue: rawPrimary.isOverdue,
       assignee: rawPrimary.assignee,
       dueDate: rawPrimary.dueDate,
-      ageDays: enriched?.ageDays ?? computeAgeDays(rawPrimary.created, generatedAtIso),
+      created: rawPrimary.created,
+      simulatedOpenedAt: rawPrimary.simulatedOpenedAt ?? enriched?.simulatedOpenedAt ?? null,
+      isSimulatedChronology: rawPrimary.isSimulatedChronology ?? enriched?.isSimulatedChronology ?? false,
+      isDueDateSimulated: rawPrimary.isDueDateSimulated ?? enriched?.isDueDateSimulated ?? false,
+      ageDays:
+        enriched?.ageDays ??
+        computeAgeDays(rawPrimary.simulatedOpenedAt ?? rawPrimary.created, generatedAtIso),
       relationshipType: rawPrimary.relationshipType,
       linkedHistoricalIncidentKey: rawPrimary.linkedHistoricalIncidentKey,
     };

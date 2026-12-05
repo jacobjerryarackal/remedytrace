@@ -12,6 +12,16 @@ export function formatShortDate(iso: string | null): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+export function formatDisplayDate(
+  actualIso: string | null | undefined,
+  simulatedIso?: string | null,
+): string {
+  if (simulatedIso) {
+    return `${formatShortDate(simulatedIso)} (simulated)`;
+  }
+  return formatShortDate(actualIso ?? null);
+}
+
 export function TierBadge({ tier }: { tier: 'Strong' | 'Possible' | 'No strong match' }) {
   if (tier === 'Strong') {
     return <Badge variant="accent">Strong match</Badge>;

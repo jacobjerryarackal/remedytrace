@@ -35,6 +35,33 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
 
   if (preview === 'sample') {
     const demo = buildDemoWorkspaceSnapshot();
+    const simulatedIncidents = demo.incidents.map((inc) => ({
+      ...inc,
+      simulatedOccurredAt: inc.created,
+      analysis: {
+        ...inc.analysis,
+        assessment: {
+          ...inc.analysis.assessment,
+          simulatedOccurredAt: inc.created,
+        },
+        matches: inc.analysis.matches.map((m) => ({
+          ...m,
+          simulatedOccurredAt: m.created,
+          correctiveActions: m.correctiveActions.map((a) => ({
+            ...a,
+            simulatedOpenedAt: a.created,
+            isSimulatedChronology: true,
+            isDueDateSimulated: Boolean(a.dueDate),
+          })),
+        })),
+      },
+    }));
+    const simulatedActions = demo.remediationActions.map((act) => ({
+      ...act,
+      simulatedOpenedAt: act.created,
+      isSimulatedChronology: true,
+      isDueDateSimulated: Boolean(act.dueDate),
+    }));
     return {
       ...demo,
       mode: 'live',
@@ -43,6 +70,8 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
       windowLabel: 'Last 365 days',
       retrievalLimit: 100,
       sampleDataCount: demo.incidents.length,
+      incidents: simulatedIncidents,
+      remediationActions: simulatedActions,
       dataScopeNote: `Retrieved ${demo.incidents.length} eligible incidents from Last 365 days (bounded retrieval limit: 100).`,
     };
   }
@@ -246,6 +275,7 @@ export async function triggerLoadSampleStep(
       reusedCount: 0,
       skippedCount: 0,
       createdKeys: [],
+      warnings: [],
       durationMs: 42,
       message: `${step}: ${countsByStep[step]} created, 0 reused (42ms).`,
     };

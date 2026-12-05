@@ -12,6 +12,7 @@ export interface IncidentMetadata {
   hasLabels: boolean;
   isComplete: boolean;
   missingFields: Array<'description' | 'components' | 'labels' | 'issueType' | 'created' | 'project'>;
+  simulatedOccurredAt?: string | null;
 }
 
 export interface Incident {

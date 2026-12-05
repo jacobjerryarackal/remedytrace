@@ -1,4 +1,5 @@
 import {
+  CORRECTIVE_ACTION_FETCH_FIELDS,
   extractExplicitIssueRelationships,
   resolveLinkedCorrectiveActions,
   type DiscoveredCorrectiveAction,
@@ -56,6 +57,7 @@ export interface JiraReadDataSource {
 
 export interface LiveCorrectiveActionView extends DiscoveredCorrectiveAction {
   issueUrl: string;
+  ageDays?: number | null;
 }
 
 export interface LiveMatchedHistoricalIncident {
@@ -64,6 +66,7 @@ export interface LiveMatchedHistoricalIncident {
   summary: string;
   status: string | null;
   created: string | null;
+  simulatedOccurredAt?: string | null;
   score: number;
   tier: 'Strong' | 'Possible';
   evidence: IncidentEvidence;
@@ -80,6 +83,8 @@ export interface LiveIssueAnalysis {
     summary: string;
     issueType: string | null;
     status: string | null;
+    created?: string | null;
+    simulatedOccurredAt?: string | null;
     eligibility: IncidentEligibilityResult;
     analysisStatus: 'matched' | 'no-match' | 'no-historical-incidents' | 'not-eligible';
     algorithmVersion: string;
@@ -127,6 +132,36 @@ function getEligibilityInput(incident: Incident) {
   };
 }
 
+export function getEffectiveChronologyIso(incident: Incident): string | null {
+  return incident.metadata?.simulatedOccurredAt ?? incident.created ?? null;
+}
+
+export function isCandidateChronologicallyBefore(candidate: Incident, current: Incident): boolean {
+  if (candidate.key.trim().toUpperCase() === current.key.trim().toUpperCase()) {
+    return false;
+  }
+  const curIso = getEffectiveChronologyIso(current);
+  const candIso = getEffectiveChronologyIso(candidate);
+  const curMs = curIso ? Date.parse(curIso) : Number.NaN;
+  const candMs = candIso ? Date.parse(candIso) : Number.NaN;
+  if (Number.isNaN(curMs) || Number.isNaN(candMs)) {
+    return true;
+  }
+  if (candMs !== curMs) {
+    return candMs < curMs;
+  }
+  return candidate.key.localeCompare(current.key, undefined, { numeric: true }) < 0;
+}
+
+function computeActionAgeDays(action: DiscoveredCorrectiveAction, nowIso?: string): number | null {
+  const effectiveOpened = action.simulatedOpenedAt ?? action.created;
+  if (!effectiveOpened) return null;
+  const openedMs = Date.parse(effectiveOpened);
+  const refMs = nowIso ? Date.parse(nowIso) : Date.now();
+  if (Number.isNaN(openedMs) || Number.isNaN(refMs)) return null;
+  return Math.max(0, Math.floor((refMs - openedMs) / 86_400_000));
+}
+
 function buildBrowseUrl(issueKey: string): string {
   return `/browse/${encodeURIComponent(issueKey)}`;
 }
@@ -163,16 +198,10 @@ async function resolveActionsForHistoricalMatches(options: {
 
   const fetchedLinked =
     linkedKeysToFetch.size > 0
-      ? await options.dataSource.fetchIssuesByKeys(Array.from(linkedKeysToFetch), [
-          'summary',
-          'status',
-          'issuetype',
-          'labels',
-          'assignee',
-          'duedate',
-          'created',
-          'project',
-        ])
+      ? await options.dataSource.fetchIssuesByKeys(
+          Array.from(linkedKeysToFetch),
+          CORRECTIVE_ACTION_FETCH_FIELDS,
+        )
       : new Map<string, RawJiraIssue>();
 
   const result = new Map<
@@ -198,6 +227,7 @@ async function resolveActionsForHistoricalMatches(options: {
       actions: resolved.actions.map((action) => ({
         ...action,
         issueUrl: buildBrowseUrl(action.issueKey),
+        ageDays: computeActionAgeDays(action, options.nowIso),
       })),
       emptyMessage: resolved.emptyMessage,
       inaccessibleLinkedKeys: resolved.inaccessibleLinkedKeys,
@@ -293,6 +323,9 @@ export async function analyzeLiveJiraIssue(options: {
     if (!candidateEligibility.eligible) {
       continue;
     }
+    if (!isCandidateChronologicallyBefore(candidateIncident, currentIncident)) {
+      continue;
+    }
     historicalIncidents.push(candidateIncident);
     rawByKey.set(candidateIncident.key, rawCandidate);
   }
@@ -317,6 +350,8 @@ export async function analyzeLiveJiraIssue(options: {
         summary: currentIncident.summary,
         issueType: currentIncident.issueType,
         status: currentIncident.status,
+        created: currentIncident.created,
+        simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
         eligibility,
         analysisStatus: 'no-historical-incidents',
         algorithmVersion: matchingConfig.algorithmVersion,
@@ -326,7 +361,7 @@ export async function analyzeLiveJiraIssue(options: {
         nonCausationNote,
       },
       matches: [],
-      noMatchExplanation: `No other eligible historical incidents were found in Jira within the ${windowLabel.toLowerCase()} window.`,
+      noMatchExplanation: `No earlier eligible historical incidents were found before ${currentIncident.key} in Jira within the ${windowLabel.toLowerCase()} window.`,
       limitations,
     };
   }
@@ -390,6 +425,7 @@ export async function analyzeLiveJiraIssue(options: {
       summary: histIncident?.summary ?? m.historicalIncidentKey,
       status: histIncident?.status ?? null,
       created: histIncident?.created ?? null,
+      simulatedOccurredAt: histIncident?.metadata?.simulatedOccurredAt ?? null,
       score: m.score,
       tier: m.tier,
       evidence: m.evidence,
@@ -409,6 +445,8 @@ export async function analyzeLiveJiraIssue(options: {
       summary: currentIncident.summary,
       issueType: currentIncident.issueType,
       status: currentIncident.status,
+      created: currentIncident.created,
+      simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
       eligibility,
       analysisStatus: 'matched',
       algorithmVersion: matchingConfig.algorithmVersion,

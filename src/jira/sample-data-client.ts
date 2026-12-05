@@ -127,24 +127,24 @@ async function readJiraWriteError(
 function stripUnsupportedOptionalFields(
   payload: CreateJiraIssuePayload,
   fieldErrors: Readonly<Record<string, string>>,
-): { cleaned: CreateJiraIssuePayload; changed: boolean } {
+): { cleaned: CreateJiraIssuePayload; changed: boolean; strippedFields: string[] } {
   const fallbackFields: CreateJiraIssuePayload['fields'] = { ...payload.fields };
-  let changed = false;
+  const strippedFields: string[] = [];
 
   if (('duedate' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.duedate !== undefined) {
     delete fallbackFields.duedate;
-    changed = true;
+    strippedFields.push('duedate');
   }
   if (('assignee' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.assignee !== undefined) {
     delete fallbackFields.assignee;
-    changed = true;
+    strippedFields.push('assignee');
   }
   if (('components' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.components !== undefined) {
     delete fallbackFields.components;
-    changed = true;
+    strippedFields.push('components');
   }
 
-  return { cleaned: { fields: fallbackFields }, changed };
+  return { cleaned: { fields: fallbackFields }, changed: strippedFields.length > 0, strippedFields };
 }
 
 export function createAsUserSampleDataGateway(
@@ -482,6 +482,7 @@ export function createAsUserSampleDataGateway(
     const createdKeys = [...first.createdKeys];
     const retryPayloads: Array<{ origIdx: number; payload: CreateJiraIssuePayload }> = [];
     const terminalErrors: Array<{ index: number; message: string }> = [];
+    const strippedFieldSet = new Set<string>();
 
     for (const errItem of first.rawErrors) {
       const idx = typeof errItem.failedElementNumber === 'number' ? errItem.failedElementNumber : -1;
@@ -496,8 +497,12 @@ export function createAsUserSampleDataGateway(
 
       const origPayload = idx >= 0 && idx < payloads.length ? payloads[idx] : null;
       if (origPayload && (errItem.status === 400 || Object.keys(elemFieldErrors).length > 0)) {
-        const { cleaned, changed } = stripUnsupportedOptionalFields(origPayload, elemFieldErrors);
+        const { cleaned, changed, strippedFields } = stripUnsupportedOptionalFields(
+          origPayload,
+          elemFieldErrors,
+        );
         if (changed) {
+          for (const f of strippedFields) strippedFieldSet.add(f);
           retryPayloads.push({ origIdx: idx, payload: cleaned });
           continue;
         }
@@ -531,7 +536,14 @@ export function createAsUserSampleDataGateway(
       }
     }
 
-    return { createdKeys, errors: terminalErrors };
+    const warnings =
+      strippedFieldSet.size > 0
+        ? [
+            `Project Create screen did not permit optional field(s): ${Array.from(strippedFieldSet).sort().join(', ')}. Used RemedyTrace fallback labels/markers.`,
+          ]
+        : [];
+
+    return { createdKeys, errors: terminalErrors, ...(warnings.length > 0 ? { warnings } : {}) };
   }
 
   async function createIssueLink(options: {

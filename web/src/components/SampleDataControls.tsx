@@ -22,6 +22,7 @@ export interface SampleProgressStepView {
   reusedCount: number;
   durationMs: number | null;
   detail: string | null;
+  warnings?: string[];
 }
 
 export interface SampleOperationProgressState {
@@ -38,7 +39,7 @@ export const STEP_DISPLAY_LABELS: Record<SampleLoadStepId, string> = {
   'incident-batch-2': '2 · Incident batch 2 (repeat & edge incidents)',
   'corrective-actions': '3 · Corrective actions (7 tasks)',
   'issue-links': '4 · Explicit Jira issue links',
-  'status-transitions': '5 · Completed status transitions',
+  'status-transitions': '5 · Incident & corrective-action status transitions',
 };
 
 export function SampleDataProgressPanel({
@@ -97,29 +98,38 @@ export function SampleDataProgressPanel({
         {progress.steps.map((step) => (
           <li
             key={step.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-borderHairline bg-canvas px-3 py-1.5"
+            className="rounded border border-borderHairline bg-canvas px-3 py-1.5"
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge
-                variant={
-                  step.status === 'done'
-                    ? 'success'
-                    : step.status === 'failed'
-                      ? 'critical'
-                      : step.status === 'running'
-                        ? 'accent'
-                        : 'neutral'
-                }
-              >
-                {step.status}
-              </Badge>
-              <span className="font-medium text-ink">{step.label}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge
+                  variant={
+                    step.status === 'done'
+                      ? 'success'
+                      : step.status === 'failed'
+                        ? 'critical'
+                        : step.status === 'running'
+                          ? 'accent'
+                          : 'neutral'
+                  }
+                >
+                  {step.status}
+                </Badge>
+                <span className="font-medium text-ink">{step.label}</span>
+              </div>
+              <div className="font-mono tabular-nums text-inkMuted">
+                {step.status === 'done'
+                  ? `${step.createdCount} ${progress.kind === 'load' ? 'created' : 'deleted'}, ${step.reusedCount} reused · ${step.durationMs ?? 0}ms`
+                  : step.detail ?? ''}
+              </div>
             </div>
-            <div className="font-mono tabular-nums text-inkMuted">
-              {step.status === 'done'
-                ? `${step.createdCount} ${progress.kind === 'load' ? 'created' : 'deleted'}, ${step.reusedCount} reused · ${step.durationMs ?? 0}ms`
-                : step.detail ?? ''}
-            </div>
+            {step.warnings && step.warnings.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5 border-t border-borderHairline pt-1 text-[11px] text-warnText">
+                {step.warnings.map((w, idx) => (
+                  <li key={`${step.id}-warn-${idx}`}>Note: {w}</li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>

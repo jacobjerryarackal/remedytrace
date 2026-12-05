@@ -201,8 +201,11 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                   <div>
                     <dt className="text-inkSubtle">Age / Due</dt>
                     <dd className="font-mono tabular-nums text-ink">
-                      {act.ageDays !== null ? `${act.ageDays}d` : 'N/A'} ·{' '}
-                      {formatShortDate(act.dueDate)}
+                      {act.ageDays !== null
+                        ? `${act.ageDays}d${act.isSimulatedChronology ? ' (simulated)' : ''}`
+                        : 'N/A'}{' '}
+                      · {formatShortDate(act.dueDate)}
+                      {act.dueDate && act.isDueDateSimulated ? ' (simulated)' : ''}
                     </dd>
                   </div>
                   <div>
@@ -285,8 +288,15 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       {act.assignee ?? 'Unassigned'}
                     </td>
                     <td className="whitespace-nowrap px-3.5 py-3 font-mono text-xs tabular-nums text-inkMuted">
-                      <div>{act.ageDays !== null ? `${act.ageDays}d old` : 'Age N/A'}</div>
-                      <div className="text-inkSubtle">Due: {formatShortDate(act.dueDate)}</div>
+                      <div>
+                        {act.ageDays !== null
+                          ? `${act.ageDays}d old${act.isSimulatedChronology ? ' (simulated)' : ''}`
+                          : 'Age N/A'}
+                      </div>
+                      <div className="text-inkSubtle">
+                        Due: {formatShortDate(act.dueDate)}
+                        {act.dueDate && act.isDueDateSimulated ? ' (simulated)' : ''}
+                      </div>
                     </td>
                     <td className="whitespace-nowrap px-3.5 py-3 text-xs">
                       <Link

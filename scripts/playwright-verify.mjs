@@ -142,6 +142,9 @@ async function run() {
     if (sampleBody.includes('[DEMO]') || sampleBody.includes('[FIXTURE]')) {
       throw new Error('Raw [DEMO] or [FIXTURE] prefix leaked into clean display titles');
     }
+    if (!sampleBody.includes('(simulated)')) {
+      throw new Error('Expected simulated date/age indicator "(simulated)" in sample overview');
+    }
     const sampleOverviewShot = path.join(SCREENSHOT_DIR, 'sample-unfinished-action-desktop.png');
     await page.screenshot({ path: sampleOverviewShot, fullPage: true });
     results.screenshots.push(sampleOverviewShot);
@@ -160,6 +163,10 @@ async function run() {
       waitUntil: 'networkidle',
     });
     await page.getByTestId('side-by-side-comparison').waitFor();
+    const detailBody = await page.locator('body').innerText();
+    if (!detailBody.includes('(simulated)')) {
+      throw new Error('Expected simulated chronology label "(simulated)" on incident detail page');
+    }
     const strongShot = path.join(SCREENSHOT_DIR, 'sample-strong-match-desktop.png');
     await page.screenshot({ path: strongShot, fullPage: true });
     results.screenshots.push(strongShot);
@@ -177,6 +184,10 @@ async function run() {
       waitUntil: 'networkidle',
     });
     await page.getByRole('heading', { name: 'Remediation', exact: true }).waitFor();
+    const remediationBody = await page.locator('body').innerText();
+    if (!remediationBody.includes('(simulated)')) {
+      throw new Error('Expected simulated age/due indicator "(simulated)" on remediation page');
+    }
     await page.getByRole('columnheader', { name: 'Recurrence evidence' }).waitFor();
     const recCellBox = await page
       .getByRole('columnheader', { name: 'Recurrence evidence' })
