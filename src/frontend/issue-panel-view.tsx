@@ -377,7 +377,11 @@ export const IssuePanelPage = ({
             </Link>
           </Text>
           <Lozenge appearance={assessment.eligibility.eligible ? 'inprogress' : 'default'}>
-            {assessment.eligibility.eligible ? 'Eligible incident' : 'Not an incident'}
+            {assessment.eligibility.eligible
+              ? assessment.eligibility.matchedBy === 'label'
+                ? `Incident via label (${assessment.issueType ?? 'Issue'})`
+                : `Incident (${assessment.issueType ?? 'Eligible'})`
+              : 'Not an incident'}
           </Lozenge>
           {assessment.status && <Lozenge appearance="default">{assessment.status}</Lozenge>}
         </Inline>

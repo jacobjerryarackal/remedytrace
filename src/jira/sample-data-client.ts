@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import type {
+  BulkCreateIssueResult,
   CreateJiraIssuePayload,
   ExistingSampleIssueRecord,
   JiraIssueLinkTypeOption,
@@ -22,6 +23,51 @@ function readString(value: unknown): string | null {
 
 function escapeJqlString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function parseRetryAfterMs(response: { headers?: { get?: (name: string) => string | null } }): number | null {
+  try {
+    const headerVal = response.headers?.get?.('retry-after');
+    if (!headerVal) return null;
+    const seconds = Number(headerVal);
+    if (!Number.isNaN(seconds) && seconds >= 0) {
+      return Math.min(2000, Math.max(100, Math.round(seconds * 1000)));
+    }
+  } catch {
+    // Ignore header parse errors
+  }
+  return null;
+}
+
+export async function executeWithRateLimitBackoff<
+  TResp extends { status: number; headers?: { get?: (name: string) => string | null } },
+>(
+  callFn: () => Promise<TResp>,
+  options?: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    sleepFn?: (ms: number) => Promise<void>;
+  },
+): Promise<TResp> {
+  const maxRetries = options?.maxRetries ?? 3;
+  const baseDelayMs = options?.baseDelayMs ?? 250;
+  const maxDelayMs = options?.maxDelayMs ?? 2000;
+  const sleepFn = options?.sleepFn ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+
+  let attempt = 0;
+  while (true) {
+    const response = await callFn();
+    if (response.status !== 429 || attempt >= maxRetries) {
+      return response;
+    }
+
+    const headerWait = parseRetryAfterMs(response);
+    const expWait = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+    const delayMs = headerWait !== null ? Math.min(maxDelayMs, headerWait) : expWait;
+    attempt += 1;
+    await sleepFn(delayMs);
+  }
 }
 
 async function readJiraWriteError(
@@ -78,11 +124,45 @@ async function readJiraWriteError(
   };
 }
 
+function stripUnsupportedOptionalFields(
+  payload: CreateJiraIssuePayload,
+  fieldErrors: Readonly<Record<string, string>>,
+): { cleaned: CreateJiraIssuePayload; changed: boolean } {
+  const fallbackFields: CreateJiraIssuePayload['fields'] = { ...payload.fields };
+  let changed = false;
+
+  if (('duedate' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.duedate !== undefined) {
+    delete fallbackFields.duedate;
+    changed = true;
+  }
+  if (('assignee' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.assignee !== undefined) {
+    delete fallbackFields.assignee;
+    changed = true;
+  }
+  if (('components' in fieldErrors || Object.keys(fieldErrors).length === 0) && fallbackFields.components !== undefined) {
+    delete fallbackFields.components;
+    changed = true;
+  }
+
+  return { cleaned: { fields: fallbackFields }, changed };
+}
+
 export function createAsUserSampleDataGateway(
   requestJiraFn: RequestJiraLike = (url, options) => api.asUser().requestJira(url, options),
+  backoffOptions?: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    sleepFn?: (ms: number) => Promise<void>;
+  },
 ): JiraSampleDataGateway {
+  const withRetry = <T extends Parameters<RequestJiraLike>>(
+    url: T[0],
+    options: T[1],
+  ) => executeWithRateLimitBackoff(() => requestJiraFn(url, options), backoffOptions);
+
   async function listProjects(): Promise<JiraProjectOption[]> {
-    const response = await requestJiraFn(
+    const response = await withRetry(
       route`/rest/api/3/project/search?maxResults=50&orderBy=name`,
       {
         method: 'GET',
@@ -118,7 +198,7 @@ export function createAsUserSampleDataGateway(
   }
 
   async function getProjectIssueTypes(projectKey: string): Promise<ProjectIssueTypeOption[]> {
-    const response = await requestJiraFn(
+    const response = await withRetry(
       route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes?maxResults=50`,
       {
         method: 'GET',
@@ -161,7 +241,7 @@ export function createAsUserSampleDataGateway(
   }
 
   async function getProjectComponents(projectKey: string): Promise<ProjectComponentOption[]> {
-    const response = await requestJiraFn(
+    const response = await withRetry(
       route`/rest/api/3/project/${projectKey}/components`,
       {
         method: 'GET',
@@ -188,7 +268,7 @@ export function createAsUserSampleDataGateway(
   }
 
   async function getIssueLinkTypes(): Promise<JiraIssueLinkTypeOption[]> {
-    const response = await requestJiraFn(route`/rest/api/3/issueLinkType`, {
+    const response = await withRetry(route`/rest/api/3/issueLinkType`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -223,7 +303,7 @@ export function createAsUserSampleDataGateway(
     let nextPageToken: string | undefined;
 
     for (let page = 0; page < 5; page += 1) {
-      const response = await requestJiraFn(route`/rest/api/3/search/jql`, {
+      const response = await withRetry(route`/rest/api/3/search/jql`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -300,7 +380,7 @@ export function createAsUserSampleDataGateway(
 
   async function createIssue(payload: CreateJiraIssuePayload): Promise<{ key: string }> {
     const attemptCreate = async (bodyPayload: CreateJiraIssuePayload) => {
-      const response = await requestJiraFn(route`/rest/api/3/issue`, {
+      const response = await withRetry(route`/rest/api/3/issue`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -333,33 +413,125 @@ export function createAsUserSampleDataGateway(
       return { key: firstTry.key };
     }
 
-    // Strip optional screen-restricted fields (duedate, assignee, components) if rejected on create screen
-    const fallbackFields: CreateJiraIssuePayload['fields'] = { ...payload.fields };
-    const fieldErrors = firstTry.retryableFieldErrors ?? {};
-    let removedAnyOptional = false;
-
-    if ('duedate' in fieldErrors && fallbackFields.duedate !== undefined) {
-      delete fallbackFields.duedate;
-      removedAnyOptional = true;
-    }
-    if ('assignee' in fieldErrors && fallbackFields.assignee !== undefined) {
-      delete fallbackFields.assignee;
-      removedAnyOptional = true;
-    }
-    if ('components' in fieldErrors && fallbackFields.components !== undefined) {
-      delete fallbackFields.components;
-      removedAnyOptional = true;
-    }
-
-    if (!removedAnyOptional) {
+    const { cleaned, changed } = stripUnsupportedOptionalFields(
+      payload,
+      firstTry.retryableFieldErrors ?? {},
+    );
+    if (!changed) {
       throw new Error(firstTry.errorMessage ?? 'Jira rejected create issue request.');
     }
 
-    const retry = await attemptCreate({ fields: fallbackFields });
+    const retry = await attemptCreate(cleaned);
     if (retry.key) {
       return { key: retry.key };
     }
     throw new Error(retry.errorMessage ?? 'Jira rejected fallback create issue request.');
+  }
+
+  async function createIssuesBulk(
+    payloads: readonly CreateJiraIssuePayload[],
+  ): Promise<BulkCreateIssueResult> {
+    if (payloads.length === 0) {
+      return { createdKeys: [], errors: [] };
+    }
+
+    const attemptBulk = async (items: readonly CreateJiraIssuePayload[]) => {
+      const response = await withRetry(route`/rest/api/3/issue/bulk`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          issueUpdates: items.map((item) => ({ fields: item.fields })),
+        }),
+      });
+
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        const err = await readJiraWriteError(response, 'Bulk creating Jira issues');
+        throw new Error(err.message);
+      }
+
+      if (!response.ok && response.status !== 400 && response.status !== 201) {
+        const err = await readJiraWriteError(response, 'Bulk creating Jira issues');
+        throw new Error(err.message);
+      }
+
+      const body = (await response.json()) as {
+        issues?: Array<{ key?: unknown }>;
+        errors?: Array<{
+          failedElementNumber?: number;
+          status?: number;
+          elementErrors?: { errorMessages?: unknown[]; errors?: Record<string, string> };
+        }>;
+      };
+
+      const createdKeys = (Array.isArray(body.issues) ? body.issues : [])
+        .map((i) => readString(i?.key))
+        .filter((k): k is string => k !== null);
+      const rawErrors = Array.isArray(body.errors) ? body.errors : [];
+      return { responseStatus: response.status, createdKeys, rawErrors };
+    };
+
+    const first = await attemptBulk(payloads);
+    if (first.rawErrors.length === 0) {
+      return { createdKeys: first.createdKeys, errors: [] };
+    }
+
+    // Retry failed items once with optional screen-restricted fields stripped
+    const createdKeys = [...first.createdKeys];
+    const retryPayloads: Array<{ origIdx: number; payload: CreateJiraIssuePayload }> = [];
+    const terminalErrors: Array<{ index: number; message: string }> = [];
+
+    for (const errItem of first.rawErrors) {
+      const idx = typeof errItem.failedElementNumber === 'number' ? errItem.failedElementNumber : -1;
+      const elemFieldErrors = errItem.elementErrors?.errors ?? {};
+      const elemMsgs = Array.isArray(errItem.elementErrors?.errorMessages)
+        ? errItem.elementErrors.errorMessages.map(String)
+        : [];
+      const combinedMsg = [
+        ...elemMsgs,
+        ...Object.entries(elemFieldErrors).map(([k, v]) => `${k}: ${v}`),
+      ].join('; ');
+
+      const origPayload = idx >= 0 && idx < payloads.length ? payloads[idx] : null;
+      if (origPayload && (errItem.status === 400 || Object.keys(elemFieldErrors).length > 0)) {
+        const { cleaned, changed } = stripUnsupportedOptionalFields(origPayload, elemFieldErrors);
+        if (changed) {
+          retryPayloads.push({ origIdx: idx, payload: cleaned });
+          continue;
+        }
+      }
+      terminalErrors.push({
+        index: idx,
+        message: combinedMsg || `Bulk element #${idx} failed with HTTP ${errItem.status ?? 400}`,
+      });
+    }
+
+    if (retryPayloads.length > 0) {
+      const retryRes = await attemptBulk(retryPayloads.map((r) => r.payload));
+      createdKeys.push(...retryRes.createdKeys);
+      for (const retryErr of retryRes.rawErrors) {
+        const rIdx =
+          typeof retryErr.failedElementNumber === 'number'
+            ? retryPayloads[retryErr.failedElementNumber]?.origIdx ?? retryErr.failedElementNumber
+            : -1;
+        const elemMsgs = Array.isArray(retryErr.elementErrors?.errorMessages)
+          ? retryErr.elementErrors.errorMessages.map(String)
+          : [];
+        const fieldMsgs = Object.entries(retryErr.elementErrors?.errors ?? {}).map(
+          ([k, v]) => `${k}: ${v}`,
+        );
+        terminalErrors.push({
+          index: rIdx,
+          message:
+            [...elemMsgs, ...fieldMsgs].join('; ') ||
+            `Bulk retry failed for element #${rIdx}`,
+        });
+      }
+    }
+
+    return { createdKeys, errors: terminalErrors };
   }
 
   async function createIssueLink(options: {
@@ -367,7 +539,7 @@ export function createAsUserSampleDataGateway(
     inwardIssueKey: string;
     outwardIssueKey: string;
   }): Promise<void> {
-    const response = await requestJiraFn(route`/rest/api/3/issueLink`, {
+    const response = await withRetry(route`/rest/api/3/issueLink`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -390,7 +562,7 @@ export function createAsUserSampleDataGateway(
   }
 
   async function transitionIssueToDone(issueKey: string): Promise<boolean> {
-    const listResp = await requestJiraFn(
+    const listResp = await withRetry(
       route`/rest/api/3/issue/${issueKey}/transitions`,
       {
         method: 'GET',
@@ -430,7 +602,7 @@ export function createAsUserSampleDataGateway(
 
     if (!targetId) return false;
 
-    const applyResp = await requestJiraFn(
+    const applyResp = await withRetry(
       route`/rest/api/3/issue/${issueKey}/transitions`,
       {
         method: 'POST',
@@ -450,7 +622,7 @@ export function createAsUserSampleDataGateway(
   }
 
   async function deleteIssue(issueKey: string): Promise<void> {
-    const response = await requestJiraFn(route`/rest/api/3/issue/${issueKey}`, {
+    const response = await withRetry(route`/rest/api/3/issue/${issueKey}`, {
       method: 'DELETE',
       headers: { Accept: 'application/json' },
     });
@@ -468,6 +640,7 @@ export function createAsUserSampleDataGateway(
     getIssueLinkTypes,
     findSampleIssues,
     createIssue,
+    createIssuesBulk,
     createIssueLink,
     transitionIssueToDone,
     deleteIssue,

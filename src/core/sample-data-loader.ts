@@ -5,6 +5,18 @@ import type { DatasetIncidentFixture } from './incident-intelligence';
 export const SAMPLE_DATA_LABEL = 'remedytrace-demo';
 export const SAMPLE_INCIDENT_LABEL = 'incident';
 export const SAMPLE_CORRECTIVE_ACTION_LABEL = 'corrective-action';
+export const JIRA_BULK_CREATE_MAX_ITEMS = 50;
+export const DEFAULT_REMOVE_BATCH_SIZE = 15;
+
+export const SAMPLE_LOAD_STEPS = [
+  'incident-batch-1',
+  'incident-batch-2',
+  'corrective-actions',
+  'issue-links',
+  'status-transitions',
+] as const;
+
+export type SampleLoadStepId = (typeof SAMPLE_LOAD_STEPS)[number];
 
 export interface JiraProjectOption {
   id: string;
@@ -53,6 +65,11 @@ export interface CreateJiraIssuePayload {
   };
 }
 
+export interface BulkCreateIssueResult {
+  createdKeys: string[];
+  errors: Array<{ index: number; message: string }>;
+}
+
 export interface JiraSampleDataGateway {
   listProjects(): Promise<JiraProjectOption[]>;
   getProjectIssueTypes(projectKey: string): Promise<ProjectIssueTypeOption[]>;
@@ -60,6 +77,7 @@ export interface JiraSampleDataGateway {
   getIssueLinkTypes(): Promise<JiraIssueLinkTypeOption[]>;
   findSampleIssues(projectKey?: string): Promise<ExistingSampleIssueRecord[]>;
   createIssue(payload: CreateJiraIssuePayload): Promise<{ key: string }>;
+  createIssuesBulk?(payloads: readonly CreateJiraIssuePayload[]): Promise<BulkCreateIssueResult>;
   createIssueLink(options: {
     linkTypeName: string;
     inwardIssueKey: string;
@@ -67,6 +85,20 @@ export interface JiraSampleDataGateway {
   }): Promise<void>;
   transitionIssueToDone(issueKey: string): Promise<boolean>;
   deleteIssue(issueKey: string): Promise<void>;
+}
+
+export interface SampleLoadStepResult {
+  step: SampleLoadStepId;
+  projectKey: string;
+  incidentIssueTypeUsed: string;
+  usedIncidentLabelFallback: boolean;
+  actionIssueTypeUsed: string;
+  createdCount: number;
+  reusedCount: number;
+  skippedCount: number;
+  createdKeys: string[];
+  durationMs: number;
+  message: string;
 }
 
 export interface LoadSampleIncidentsResult {
@@ -82,6 +114,18 @@ export interface LoadSampleIncidentsResult {
   linksReused: number;
   transitionsApplied: number;
   createdKeys: string[];
+  stepTimingsMs: Partial<Record<SampleLoadStepId, number>>;
+  message: string;
+}
+
+export interface RemoveSampleStepResult {
+  deletedCount: number;
+  deletedKeys: string[];
+  skippedNonDemoKeys: string[];
+  remainingCount: number;
+  hasMore: boolean;
+  failedKeys: Array<{ key: string; error: string }>;
+  durationMs: number;
   message: string;
 }
 
@@ -194,9 +238,6 @@ export function resolveIssueLinkTypeName(
   return availableTypes[0].name;
 }
 
-/**
- * Classifies Jira permission / REST errors into clear, actionable user guidance.
- */
 export function formatSampleDataPermissionError(error: unknown, operation: string): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const lower = raw.toLowerCase();
@@ -216,6 +257,10 @@ export function formatSampleDataPermissionError(error: unknown, operation: strin
     lower.includes('forbidden')
   ) {
     return `${operation} was denied by Jira permissions. Check that your Jira account has Create Issues, Link Issues, Transition Issues, and Delete Issues permissions in the selected project. (${raw})`;
+  }
+
+  if (lower.includes('429') || lower.includes('rate limit')) {
+    return `${operation} hit Jira API rate limits after retries (HTTP 429). Retry safely to resume from this step without duplicating existing records.`;
   }
 
   return raw || `${operation} failed with an unexpected Jira error.`;
@@ -276,49 +321,106 @@ async function runWithConcurrency<T>(
 }
 
 /**
- * Partition the 25 fixtures into causal waves by created timestamp so Jira's
- * server-side `created` timestamps strictly preserve earlier vs later ordering
- * without needing 25 sequential HTTP round-trips.
+ * Splits the 25 fixture incidents into two causal batches:
+ * - incident-batch-1: earliest 6 repeat-origin incidents + earliest 6 historical noise/decoys (12 total)
+ * - incident-batch-2: remaining 13 incidents (late repeat incidents + recent decoys/edge cases)
+ * Batch 1 finishes before Batch 2 so Jira `created` timestamps always preserve earlier-vs-later order.
  */
-function partitionFixturesByWave(
-  fixtures: readonly DatasetIncidentFixture[],
-): DatasetIncidentFixture[][] {
-  const sorted = [...fixtures].sort((a, b) => {
-    const aMs = a.incident.created ? Date.parse(a.incident.created) : 0;
-    const bMs = b.incident.created ? Date.parse(b.incident.created) : 0;
-    return aMs - bMs || a.incident.key.localeCompare(b.incident.key);
+export function getIncidentFixtureBatches(
+  fixtures: readonly DatasetIncidentFixture[] = GOLDEN_DATASET_FIXTURES,
+): {
+  batch1: DatasetIncidentFixture[];
+  batch2: DatasetIncidentFixture[];
+} {
+  const origins = fixtures
+    .filter((f) => f.fixtureRole === 'repeat-earlier')
+    .sort((a, b) => a.incident.key.localeCompare(b.incident.key));
+  const repeats = fixtures
+    .filter((f) => f.fixtureRole === 'repeat-later')
+    .sort((a, b) => a.incident.key.localeCompare(b.incident.key));
+  const others = fixtures
+    .filter((f) => f.fixtureRole !== 'repeat-earlier' && f.fixtureRole !== 'repeat-later')
+    .sort((a, b) => {
+      const aMs = a.incident.created ? Date.parse(a.incident.created) : 0;
+      const bMs = b.incident.created ? Date.parse(b.incident.created) : 0;
+      return aMs - bMs || a.incident.key.localeCompare(b.incident.key);
+    });
+
+  const batch1 = [...origins, ...others.slice(0, 6)];
+  const batch2 = [...others.slice(6), ...repeats];
+  return { batch1, batch2 };
+}
+
+function indexExistingSampleIssues(records: readonly ExistingSampleIssueRecord[]): {
+  incidentsBySummary: Map<string, ExistingSampleIssueRecord>;
+  actionsBySummary: Map<string, ExistingSampleIssueRecord>;
+} {
+  const incidentsBySummary = new Map<string, ExistingSampleIssueRecord>();
+  const actionsBySummary = new Map<string, ExistingSampleIssueRecord>();
+
+  for (const issue of records) {
+    const hasDemoLabel = issue.labels.some((l) => l.toLowerCase() === SAMPLE_DATA_LABEL);
+    if (!hasDemoLabel) continue;
+    const key = normalizeSummaryKey(issue.summary);
+    const isAction = issue.labels.some(
+      (l) => l.toLowerCase() === SAMPLE_CORRECTIVE_ACTION_LABEL,
+    );
+    if (isAction) {
+      if (!actionsBySummary.has(key)) actionsBySummary.set(key, issue);
+    } else if (!incidentsBySummary.has(key)) {
+      incidentsBySummary.set(key, issue);
+    }
+  }
+
+  return { incidentsBySummary, actionsBySummary };
+}
+
+async function createBatchViaGateway(
+  gateway: JiraSampleDataGateway,
+  payloads: readonly CreateJiraIssuePayload[],
+): Promise<string[]> {
+  if (payloads.length === 0) return [];
+
+  if (gateway.createIssuesBulk && payloads.length <= JIRA_BULK_CREATE_MAX_ITEMS) {
+    const bulkResult = await gateway.createIssuesBulk(payloads);
+    if (bulkResult.errors.length > 0 && bulkResult.createdKeys.length === 0) {
+      throw new Error(bulkResult.errors[0].message);
+    }
+    if (bulkResult.errors.length > 0) {
+      throw new Error(
+        `Partial failure in bulk issue creation (${bulkResult.createdKeys.length} created, ${bulkResult.errors.length} failed): ${bulkResult.errors[0].message}`,
+      );
+    }
+    return bulkResult.createdKeys;
+  }
+
+  const createdKeys: string[] = [];
+  await runWithConcurrency(payloads, 5, async (payload) => {
+    const created = await gateway.createIssue(payload);
+    createdKeys.push(created.key);
   });
-
-  const origins = sorted.filter((f) => f.fixtureRole === 'repeat-earlier');
-  const repeats = sorted.filter((f) => f.fixtureRole === 'repeat-later');
-  const rest = sorted.filter(
-    (f) => f.fixtureRole !== 'repeat-earlier' && f.fixtureRole !== 'repeat-later',
-  );
-
-  // Earlier historical origins first, then decoys/unrelated historical incidents,
-  // then repeat/recent edge-case incidents last.
-  return [origins, rest, repeats].filter((wave) => wave.length > 0);
+  return createdKeys;
 }
 
 /**
- * Idempotently loads the 25 deterministic fixture incidents and 7 corrective actions
- * (completed + open, one unassigned) into the chosen Jira project.
+ * Executes a single idempotent resumable sample-data load step (< 10s target per Forge invocation).
  */
-export async function loadSampleDataIntoJira(options: {
+export async function runSampleLoadStep(options: {
   projectKey: string;
+  step: SampleLoadStepId;
   actorAccountId: string | null;
   gateway: JiraSampleDataGateway;
-}): Promise<LoadSampleIncidentsResult> {
+}): Promise<SampleLoadStepResult> {
+  const startedMs = Date.now();
   const projectKey = options.projectKey.trim().toUpperCase();
   if (!projectKey) {
     throw new Error('Please choose a Jira project before loading sample incidents.');
   }
 
   try {
-    const [issueTypes, components, linkTypes, existingSampleIssues] = await Promise.all([
+    const [issueTypes, components, existingSampleIssues] = await Promise.all([
       options.gateway.getProjectIssueTypes(projectKey),
       options.gateway.getProjectComponents(projectKey),
-      options.gateway.getIssueLinkTypes(),
       options.gateway.findSampleIssues(projectKey),
     ]);
 
@@ -328,39 +430,20 @@ export async function loadSampleDataIntoJira(options: {
     const componentsByName = new Map<string, ProjectComponentOption>(
       components.map((c) => [c.name.trim().toLowerCase(), c]),
     );
+    const { incidentsBySummary, actionsBySummary } = indexExistingSampleIssues(existingSampleIssues);
 
-    const existingIncidentsBySummary = new Map<string, ExistingSampleIssueRecord>();
-    const existingActionsBySummary = new Map<string, ExistingSampleIssueRecord>();
+    if (options.step === 'incident-batch-1' || options.step === 'incident-batch-2') {
+      const { batch1, batch2 } = getIncidentFixtureBatches();
+      const targetFixtures = options.step === 'incident-batch-1' ? batch1 : batch2;
 
-    for (const issue of existingSampleIssues) {
-      const hasDemoLabel = issue.labels.some((l) => l.toLowerCase() === SAMPLE_DATA_LABEL);
-      if (!hasDemoLabel) continue;
-      const key = normalizeSummaryKey(issue.summary);
-      const isAction = issue.labels.some(
-        (l) => l.toLowerCase() === SAMPLE_CORRECTIVE_ACTION_LABEL,
-      );
-      if (isAction) {
-        if (!existingActionsBySummary.has(key)) existingActionsBySummary.set(key, issue);
-      } else if (!existingIncidentsBySummary.has(key)) {
-        existingIncidentsBySummary.set(key, issue);
-      }
-    }
+      const payloadsToCreate: CreateJiraIssuePayload[] = [];
+      let reusedCount = 0;
 
-    const fixtureKeyToJiraKey = new Map<string, string>();
-    const createdKeys: string[] = [];
-    let incidentsCreated = 0;
-    let incidentsReused = 0;
-
-    const waves = partitionFixturesByWave(GOLDEN_DATASET_FIXTURES);
-    for (const wave of waves) {
-      await runWithConcurrency(wave, 5, async (fixture) => {
+      for (const fixture of targetFixtures) {
         const summary = formatSampleSummary(fixture.incident.summary);
-        const norm = normalizeSummaryKey(summary);
-        const existing = existingIncidentsBySummary.get(norm);
-        if (existing) {
-          fixtureKeyToJiraKey.set(fixture.incident.key, existing.key);
-          incidentsReused += 1;
-          return;
+        if (incidentsBySummary.has(normalizeSummaryKey(summary))) {
+          reusedCount += 1;
+          continue;
         }
 
         const { componentIds, svcLabels } = buildServiceFields(
@@ -385,39 +468,40 @@ export async function loadSampleDataIntoJira(options: {
         const adfDesc = buildAdfDescription(fixture.incident.description);
         if (adfDesc) payload.fields.description = adfDesc;
         if (componentIds.length > 0) payload.fields.components = componentIds;
+        payloadsToCreate.push(payload);
+      }
 
-        const created = await options.gateway.createIssue(payload);
-        fixtureKeyToJiraKey.set(fixture.incident.key, created.key);
-        createdKeys.push(created.key);
-        incidentsCreated += 1;
-      });
+      const createdKeys = await createBatchViaGateway(options.gateway, payloadsToCreate);
+      const durationMs = Date.now() - startedMs;
+      return {
+        step: options.step,
+        projectKey,
+        incidentIssueTypeUsed: incidentType.name,
+        usedIncidentLabelFallback,
+        actionIssueTypeUsed: actionType.name,
+        createdCount: createdKeys.length,
+        reusedCount,
+        skippedCount: 0,
+        createdKeys,
+        durationMs,
+        message: `${options.step}: ${createdKeys.length} created, ${reusedCount} reused (${durationMs}ms).`,
+      };
     }
 
-    let correctiveActionsCreated = 0;
-    let correctiveActionsReused = 0;
-    let linksCreated = 0;
-    let linksReused = 0;
-    let transitionsApplied = 0;
+    if (options.step === 'corrective-actions') {
+      const fixtureByKey = new Map<string, DatasetIncidentFixture>(
+        GOLDEN_DATASET_FIXTURES.map((f) => [f.incident.key, f]),
+      );
+      const payloadsToCreate: CreateJiraIssuePayload[] = [];
+      let reusedCount = 0;
 
-    const fixtureByKey = new Map<string, DatasetIncidentFixture>(
-      GOLDEN_DATASET_FIXTURES.map((f) => [f.incident.key, f]),
-    );
+      for (const seed of DEMO_CORRECTIVE_ACTION_SEEDS) {
+        const summary = formatSampleSummary(seed.summary);
+        if (actionsBySummary.has(normalizeSummaryKey(summary))) {
+          reusedCount += 1;
+          continue;
+        }
 
-    await runWithConcurrency(DEMO_CORRECTIVE_ACTION_SEEDS, 4, async (seed) => {
-      const summary = formatSampleSummary(seed.summary);
-      const norm = normalizeSummaryKey(summary);
-      const existingAction = existingActionsBySummary.get(norm);
-
-      let actionJiraKey: string;
-      let existingLinkedKeys: string[] = [];
-      let isAlreadyDone = false;
-
-      if (existingAction) {
-        actionJiraKey = existingAction.key;
-        existingLinkedKeys = existingAction.linkedIssueKeys;
-        isAlreadyDone = existingAction.statusCategoryKey === 'done';
-        correctiveActionsReused += 1;
-      } else {
         const sourceFixture = fixtureByKey.get(seed.linkedHistoricalIncidentKey);
         const { componentIds, svcLabels } = buildServiceFields(
           sourceFixture?.incident.components ?? [],
@@ -444,71 +528,225 @@ export async function loadSampleDataIntoJira(options: {
         if (seed.dueDate) {
           payload.fields.duedate = seed.dueDate;
         }
-
-        const created = await options.gateway.createIssue(payload);
-        actionJiraKey = created.key;
-        createdKeys.push(actionJiraKey);
-        correctiveActionsCreated += 1;
+        payloadsToCreate.push(payload);
       }
 
-      const targetIncidentJiraKey = fixtureKeyToJiraKey.get(seed.linkedHistoricalIncidentKey);
-      if (targetIncidentJiraKey) {
-        const alreadyLinked = existingLinkedKeys.some(
-          (k) => k.toUpperCase() === targetIncidentJiraKey.toUpperCase(),
-        );
-        if (alreadyLinked) {
-          linksReused += 1;
-        } else {
-          const linkTypeName = resolveIssueLinkTypeName(linkTypes, seed.relationshipType);
-          await options.gateway.createIssueLink({
-            linkTypeName,
-            inwardIssueKey: targetIncidentJiraKey,
-            outwardIssueKey: actionJiraKey,
-          });
-          linksCreated += 1;
+      const createdKeys = await createBatchViaGateway(options.gateway, payloadsToCreate);
+      const durationMs = Date.now() - startedMs;
+      return {
+        step: options.step,
+        projectKey,
+        incidentIssueTypeUsed: incidentType.name,
+        usedIncidentLabelFallback,
+        actionIssueTypeUsed: actionType.name,
+        createdCount: createdKeys.length,
+        reusedCount,
+        skippedCount: 0,
+        createdKeys,
+        durationMs,
+        message: `corrective-actions: ${createdKeys.length} created, ${reusedCount} reused (${durationMs}ms).`,
+      };
+    }
+
+    if (options.step === 'issue-links') {
+      const linkTypes = await options.gateway.getIssueLinkTypes();
+      const fixtureSummaryByKey = new Map<string, string>(
+        GOLDEN_DATASET_FIXTURES.map((f) => [
+          f.incident.key,
+          normalizeSummaryKey(formatSampleSummary(f.incident.summary)),
+        ]),
+      );
+
+      let createdCount = 0;
+      let reusedCount = 0;
+      let skippedCount = 0;
+
+      const missingLinks: Array<{
+        linkTypeName: string;
+        inwardIssueKey: string;
+        outwardIssueKey: string;
+      }> = [];
+
+      for (const seed of DEMO_CORRECTIVE_ACTION_SEEDS) {
+        const actionRecord = actionsBySummary.get(normalizeSummaryKey(formatSampleSummary(seed.summary)));
+        const histSummaryNorm = fixtureSummaryByKey.get(seed.linkedHistoricalIncidentKey);
+        const histRecord = histSummaryNorm ? incidentsBySummary.get(histSummaryNorm) : undefined;
+
+        if (!actionRecord || !histRecord) {
+          skippedCount += 1;
+          continue;
         }
+
+        const alreadyLinked =
+          actionRecord.linkedIssueKeys.some((k) => k.toUpperCase() === histRecord.key.toUpperCase()) ||
+          histRecord.linkedIssueKeys.some((k) => k.toUpperCase() === actionRecord.key.toUpperCase());
+
+        if (alreadyLinked) {
+          reusedCount += 1;
+          continue;
+        }
+
+        missingLinks.push({
+          linkTypeName: resolveIssueLinkTypeName(linkTypes, seed.relationshipType),
+          inwardIssueKey: histRecord.key,
+          outwardIssueKey: actionRecord.key,
+        });
       }
 
-      if (seed.statusCategoryKey === 'done' && !isAlreadyDone) {
-        const transitioned = await options.gateway.transitionIssueToDone(actionJiraKey);
-        if (transitioned) transitionsApplied += 1;
+      await runWithConcurrency(missingLinks, 4, async (linkReq) => {
+        await options.gateway.createIssueLink(linkReq);
+        createdCount += 1;
+      });
+
+      const durationMs = Date.now() - startedMs;
+      return {
+        step: options.step,
+        projectKey,
+        incidentIssueTypeUsed: incidentType.name,
+        usedIncidentLabelFallback,
+        actionIssueTypeUsed: actionType.name,
+        createdCount,
+        reusedCount,
+        skippedCount,
+        createdKeys: [],
+        durationMs,
+        message: `issue-links: ${createdCount} created, ${reusedCount} reused (${durationMs}ms).`,
+      };
+    }
+
+    // status-transitions step
+    let createdCount = 0;
+    let reusedCount = 0;
+    let skippedCount = 0;
+
+    const toTransition: string[] = [];
+    for (const seed of DEMO_CORRECTIVE_ACTION_SEEDS) {
+      if (seed.statusCategoryKey !== 'done') continue;
+      const actionRecord = actionsBySummary.get(normalizeSummaryKey(formatSampleSummary(seed.summary)));
+      if (!actionRecord) {
+        skippedCount += 1;
+        continue;
+      }
+      if (actionRecord.statusCategoryKey === 'done') {
+        reusedCount += 1;
+        continue;
+      }
+      toTransition.push(actionRecord.key);
+    }
+
+    await runWithConcurrency(toTransition, 3, async (key) => {
+      const done = await options.gateway.transitionIssueToDone(key);
+      if (done) {
+        createdCount += 1;
+      } else {
+        skippedCount += 1;
       }
     });
 
-    const totalLoaded = incidentsCreated + incidentsReused;
-    const message =
-      incidentsCreated === 0 && correctiveActionsCreated === 0 && linksCreated === 0
-        ? `Sample data already loaded in ${projectKey} (${incidentsReused} incidents, ${correctiveActionsReused} corrective actions reused; zero duplicates created).`
-        : `Loaded sample data into ${projectKey}: ${incidentsCreated} created / ${incidentsReused} reused incidents (${totalLoaded} total), ${correctiveActionsCreated} created / ${correctiveActionsReused} reused corrective actions, ${linksCreated} links created.`;
-
+    const durationMs = Date.now() - startedMs;
     return {
+      step: options.step,
       projectKey,
       incidentIssueTypeUsed: incidentType.name,
       usedIncidentLabelFallback,
       actionIssueTypeUsed: actionType.name,
-      incidentsCreated,
-      incidentsReused,
-      correctiveActionsCreated,
-      correctiveActionsReused,
-      linksCreated,
-      linksReused,
-      transitionsApplied,
-      createdKeys,
-      message,
+      createdCount,
+      reusedCount,
+      skippedCount,
+      createdKeys: [],
+      durationMs,
+      message: `status-transitions: ${createdCount} transitioned, ${reusedCount} already done (${durationMs}ms).`,
     };
   } catch (error) {
-    throw new Error(formatSampleDataPermissionError(error, 'Loading sample incidents'));
+    throw new Error(formatSampleDataPermissionError(error, `Loading sample step "${options.step}"`));
   }
 }
 
 /**
- * Deletes ONLY Jira issues explicitly carrying the `remedytrace-demo` label.
+ * Full pipeline orchestrator executing all 5 resumable steps sequentially.
+ */
+export async function loadSampleDataIntoJira(options: {
+  projectKey: string;
+  actorAccountId: string | null;
+  gateway: JiraSampleDataGateway;
+}): Promise<LoadSampleIncidentsResult> {
+  const stepTimingsMs: Partial<Record<SampleLoadStepId, number>> = {};
+  const createdKeys: string[] = [];
+  let incidentIssueTypeUsed = '';
+  let usedIncidentLabelFallback = false;
+  let actionIssueTypeUsed = '';
+  let incidentsCreated = 0;
+  let incidentsReused = 0;
+  let correctiveActionsCreated = 0;
+  let correctiveActionsReused = 0;
+  let linksCreated = 0;
+  let linksReused = 0;
+  let transitionsApplied = 0;
+
+  for (const step of SAMPLE_LOAD_STEPS) {
+    const res = await runSampleLoadStep({
+      projectKey: options.projectKey,
+      step,
+      actorAccountId: options.actorAccountId,
+      gateway: options.gateway,
+    });
+    stepTimingsMs[step] = res.durationMs;
+    incidentIssueTypeUsed = res.incidentIssueTypeUsed;
+    usedIncidentLabelFallback = res.usedIncidentLabelFallback;
+    actionIssueTypeUsed = res.actionIssueTypeUsed;
+    createdKeys.push(...res.createdKeys);
+
+    if (step === 'incident-batch-1' || step === 'incident-batch-2') {
+      incidentsCreated += res.createdCount;
+      incidentsReused += res.reusedCount;
+    } else if (step === 'corrective-actions') {
+      correctiveActionsCreated += res.createdCount;
+      correctiveActionsReused += res.reusedCount;
+    } else if (step === 'issue-links') {
+      linksCreated += res.createdCount;
+      linksReused += res.reusedCount;
+    } else if (step === 'status-transitions') {
+      transitionsApplied += res.createdCount;
+    }
+  }
+
+  const totalLoaded = incidentsCreated + incidentsReused;
+  const normalizedProject = options.projectKey.trim().toUpperCase();
+  const message =
+    incidentsCreated === 0 && correctiveActionsCreated === 0 && linksCreated === 0
+      ? `Sample data already loaded in ${normalizedProject} (${incidentsReused} incidents, ${correctiveActionsReused} corrective actions reused; zero duplicates created).`
+      : `Loaded sample data into ${normalizedProject}: ${incidentsCreated} created / ${incidentsReused} reused incidents (${totalLoaded} total), ${correctiveActionsCreated} created / ${correctiveActionsReused} reused corrective actions, ${linksCreated} links created.`;
+
+  return {
+    projectKey: normalizedProject,
+    incidentIssueTypeUsed,
+    usedIncidentLabelFallback,
+    actionIssueTypeUsed,
+    incidentsCreated,
+    incidentsReused,
+    correctiveActionsCreated,
+    correctiveActionsReused,
+    linksCreated,
+    linksReused,
+    transitionsApplied,
+    createdKeys,
+    stepTimingsMs,
+    message,
+  };
+}
+
+/**
+ * Deletes one bounded batch of Jira issues explicitly carrying the `remedytrace-demo` label.
  * Refuses to delete any issue missing the exact marker label.
  */
-export async function removeSampleDataFromJira(options: {
+export async function runSampleRemoveStep(options: {
   projectKey?: string;
+  batchSize?: number;
   gateway: JiraSampleDataGateway;
-}): Promise<RemoveSampleDataResult> {
+}): Promise<RemoveSampleStepResult> {
+  const startedMs = Date.now();
+  const batchSize = Math.max(1, Math.min(25, options.batchSize ?? DEFAULT_REMOVE_BATCH_SIZE));
+
   try {
     const candidates = await options.gateway.findSampleIssues(options.projectKey);
     const eligibleToDelete: ExistingSampleIssueRecord[] = [];
@@ -525,10 +763,12 @@ export async function removeSampleDataFromJira(options: {
       }
     }
 
+    const batch = eligibleToDelete.slice(0, batchSize);
+    const remainingBefore = eligibleToDelete.length;
     const deletedKeys: string[] = [];
     const failedKeys: Array<{ key: string; error: string }> = [];
 
-    await runWithConcurrency(eligibleToDelete, 4, async (issue) => {
+    await runWithConcurrency(batch, 4, async (issue) => {
       try {
         await options.gateway.deleteIssue(issue.key);
         deletedKeys.push(issue.key);
@@ -541,24 +781,65 @@ export async function removeSampleDataFromJira(options: {
     });
 
     deletedKeys.sort();
-
     if (failedKeys.length > 0 && deletedKeys.length === 0) {
       throw new Error(failedKeys[0].error);
     }
 
+    const remainingCount = Math.max(0, remainingBefore - deletedKeys.length);
+    const hasMore = remainingCount > 0 && failedKeys.length === 0;
+    const durationMs = Date.now() - startedMs;
+
     const message =
       deletedKeys.length === 0
         ? 'No issues labeled remedytrace-demo were found to remove.'
-        : `Removed ${deletedKeys.length} sample issues labeled ${SAMPLE_DATA_LABEL}.`;
+        : `Removed ${deletedKeys.length} sample issues labeled ${SAMPLE_DATA_LABEL} (${remainingCount} remaining).`;
 
     return {
       deletedCount: deletedKeys.length,
       deletedKeys,
       skippedNonDemoKeys,
+      remainingCount,
+      hasMore,
       failedKeys,
+      durationMs,
       message,
     };
   } catch (error) {
     throw new Error(formatSampleDataPermissionError(error, 'Removing sample data'));
   }
+}
+
+/**
+ * Loops resumable removal batches until all `remedytrace-demo` issues are removed.
+ */
+export async function removeSampleDataFromJira(options: {
+  projectKey?: string;
+  batchSize?: number;
+  gateway: JiraSampleDataGateway;
+}): Promise<RemoveSampleDataResult> {
+  const deletedKeys: string[] = [];
+  const skippedSet = new Set<string>();
+  const failedKeys: Array<{ key: string; error: string }> = [];
+
+  for (let round = 0; round < 20; round += 1) {
+    const res = await runSampleRemoveStep(options);
+    deletedKeys.push(...res.deletedKeys);
+    for (const k of res.skippedNonDemoKeys) skippedSet.add(k);
+    failedKeys.push(...res.failedKeys);
+    if (!res.hasMore) break;
+  }
+
+  deletedKeys.sort();
+  const message =
+    deletedKeys.length === 0
+      ? 'No issues labeled remedytrace-demo were found to remove.'
+      : `Removed ${deletedKeys.length} sample issues labeled ${SAMPLE_DATA_LABEL}.`;
+
+  return {
+    deletedCount: deletedKeys.length,
+    deletedKeys,
+    skippedNonDemoKeys: Array.from(skippedSet).sort(),
+    failedKeys,
+    message,
+  };
 }

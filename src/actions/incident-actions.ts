@@ -29,31 +29,46 @@ export function executeSummarizeRemediationEvidence(
 }
 
 export async function findSimilarIncidentsAction(payload: unknown = {}, context: unknown = {}) {
-  console.info('findSimilarIncidentsAction invoked', {
+  const issueKey = extractIssueKeyInput(payload);
+  const result = await executeFindSimilarIncidents(payload, createAsUserJiraDataSource());
+  console.info('findSimilarIncidentsAction completed', {
     hasContext: Boolean(context),
-    issueKey: extractIssueKeyInput(payload) ?? 'missing',
+    issueKey: issueKey ?? 'missing',
+    ok: result.ok,
+    analysisStatus: result.analysisStatus,
+    errorType: 'errorType' in result ? result.errorType : null,
   });
-  return executeFindSimilarIncidents(payload, createAsUserJiraDataSource());
+  return result;
 }
 
 export async function getLinkedCorrectiveActionsAction(
   payload: unknown = {},
   context: unknown = {},
 ) {
-  console.info('getLinkedCorrectiveActionsAction invoked', {
+  const issueKey = extractIssueKeyInput(payload);
+  const result = await executeGetLinkedCorrectiveActions(payload, createAsUserJiraDataSource());
+  console.info('getLinkedCorrectiveActionsAction completed', {
     hasContext: Boolean(context),
-    issueKey: extractIssueKeyInput(payload) ?? 'missing',
+    issueKey: issueKey ?? 'missing',
+    ok: result.ok,
+    analysisStatus: result.analysisStatus,
+    errorType: 'errorType' in result ? result.errorType : null,
   });
-  return executeGetLinkedCorrectiveActions(payload, createAsUserJiraDataSource());
+  return result;
 }
 
 export async function summarizeRemediationEvidenceAction(
   payload: unknown = {},
   context: unknown = {},
 ) {
-  console.info('summarizeRemediationEvidenceAction invoked', {
+  const issueKey = extractIssueKeyInput(payload);
+  const result = await executeSummarizeRemediationEvidence(payload, createAsUserJiraDataSource());
+  console.info('summarizeRemediationEvidenceAction completed', {
     hasContext: Boolean(context),
-    issueKey: extractIssueKeyInput(payload) ?? 'missing',
+    issueKey: issueKey ?? 'missing',
+    ok: result.ok,
+    analysisStatus: result.analysisStatus,
+    errorType: 'errorType' in result ? result.errorType : null,
   });
-  return executeSummarizeRemediationEvidence(payload, createAsUserJiraDataSource());
+  return result;
 }

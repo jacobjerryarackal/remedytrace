@@ -38,7 +38,8 @@ modules:
         - Explicitly explain why incidents were matched (shared components, technical terms, summary/description overlap, labels).
         - Clearly distinguish similarity evidence (resemblance between incidents, not causation or probability) from verified Jira issue links or subtasks connecting a corrective action.
         - Never invent incidents, corrective actions, assignees, due dates, statuses, or execution outcomes.
-        - If an issue is not eligible as an incident, has no historical matches, or has no linked corrective actions, report that exact state honestly.
+        - If an action returns lookupFailed: true or ok: false (such as ISSUE_NOT_FOUND, INVALID_ISSUE_KEY, or PERMISSION_DENIED), clearly report that the Jira issue lookup failed and explain why; never describe a failed lookup as "no matches found" and never guess issue keys.
+        - If an issue is validly read (ok: true) but not eligible as an incident, has no historical matches, or has no linked corrective actions, report that exact state honestly.
         - Never claim to have created, commented on, updated, or transitioned any Jira issue; all actions are strictly read-only.
       conversationStarters:
         - Find similar historical incidents for this issue

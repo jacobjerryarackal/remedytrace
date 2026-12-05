@@ -13,6 +13,9 @@ import type {
   JiraProjectOption,
   LoadSampleIncidentsResult,
   RemoveSampleDataResult,
+  RemoveSampleStepResult,
+  SampleLoadStepId,
+  SampleLoadStepResult,
 } from '@core/sample-data-loader';
 import {
   executeFindSimilarIncidents,
@@ -195,6 +198,7 @@ export async function triggerLoadSampleIncidents(
       linksReused: 0,
       transitionsApplied: 3,
       createdKeys: [],
+      stepTimingsMs: {},
       message: `Standalone preview simulated loading 25 incidents into ${projectKey}.`,
     };
   }
@@ -209,6 +213,85 @@ export async function triggerLoadSampleIncidents(
   }
   if (!response.data) {
     throw new Error('Resolver loadSampleIncidents returned an empty response.');
+  }
+  return response.data;
+}
+
+export async function triggerLoadSampleStep(
+  projectKey: string,
+  step: SampleLoadStepId,
+): Promise<SampleLoadStepResult> {
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('sampleError') === '403') {
+      throw new Error(
+        'Loading sample incidents was denied by Jira permissions. Check that your Jira account has Create Issues permissions.',
+      );
+    }
+    const countsByStep: Record<SampleLoadStepId, number> = {
+      'incident-batch-1': 12,
+      'incident-batch-2': 13,
+      'corrective-actions': 7,
+      'issue-links': 7,
+      'status-transitions': 3,
+    };
+    return {
+      step,
+      projectKey,
+      incidentIssueTypeUsed: 'Task',
+      usedIncidentLabelFallback: true,
+      actionIssueTypeUsed: 'Task',
+      createdCount: countsByStep[step],
+      reusedCount: 0,
+      skippedCount: 0,
+      createdKeys: [],
+      durationMs: 42,
+      message: `${step}: ${countsByStep[step]} created, 0 reused (42ms).`,
+    };
+  }
+
+  const response = await invokeResolverSafe<
+    { projectKey: string; step: SampleLoadStepId },
+    { data?: SampleLoadStepResult; error?: string }
+  >('loadSampleStep', { projectKey, step });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error(`Resolver loadSampleStep (${step}) returned an empty response.`);
+  }
+  return response.data;
+}
+
+export async function triggerRemoveSampleStep(
+  projectKey?: string,
+  batchSize?: number,
+): Promise<RemoveSampleStepResult> {
+  if (!isRunningInsideForgeIframe()) {
+    return {
+      deletedCount: 0,
+      deletedKeys: [],
+      skippedNonDemoKeys: [],
+      remainingCount: 0,
+      hasMore: false,
+      failedKeys: [],
+      durationMs: 25,
+      message: 'Standalone preview has no live Jira issues to remove.',
+    };
+  }
+
+  const response = await invokeResolverSafe<
+    { projectKey?: string; batchSize?: number },
+    { data?: RemoveSampleStepResult; error?: string }
+  >('removeSampleStep', { ...(projectKey ? { projectKey } : {}), ...(batchSize ? { batchSize } : {}) });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver removeSampleStep returned an empty response.');
   }
   return response.data;
 }

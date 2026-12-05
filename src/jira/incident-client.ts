@@ -13,9 +13,12 @@ const CURRENT_ISSUE_FIELDS =
 
 export function formatJiraHttpError(error: unknown): string {
   if (error && typeof error === 'object') {
-    const errObj = error as { name?: unknown; status?: unknown; message?: unknown };
+    const errObj = error as { name?: unknown; status?: unknown; code?: unknown; message?: unknown };
     if (errObj.name === 'NEEDS_AUTHENTICATION_ERR' || errObj.status === 401) {
       return 'Jira authorization is required for read:jira-work before reading incident data.';
+    }
+    if (errObj.status === 404 || errObj.code === 'DOWNSTREAM_NOT_FOUND') {
+      return 'Jira issue not found (HTTP 404 DOWNSTREAM_NOT_FOUND). Verify the issue key exists on this site and that you have permission to view it.';
     }
     if (typeof errObj.message === 'string' && errObj.message.trim().length > 0) {
       return errObj.message;
@@ -34,6 +37,9 @@ async function readHttpFailure(response: {
   }
   if (response.status === 403) {
     return `${actionLabel} denied by your Jira permissions (HTTP 403).`;
+  }
+  if (response.status === 404) {
+    return `${actionLabel} not found in Jira (HTTP 404 DOWNSTREAM_NOT_FOUND). Verify the issue key exists and is accessible.`;
   }
   if (response.status === 429) {
     return `Jira API rate limit reached during ${actionLabel} (HTTP 429). Please retry shortly.`;

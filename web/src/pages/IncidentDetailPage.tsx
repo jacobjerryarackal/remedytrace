@@ -103,7 +103,11 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
               isSyntheticDemo={incident.isSyntheticDemo}
             />
             <Badge variant={analysis.assessment.eligibility.eligible ? 'accent' : 'neutral'}>
-              {analysis.assessment.eligibility.eligible ? 'Eligible incident' : 'Not incident'}
+              {analysis.assessment.eligibility.eligible
+                ? analysis.assessment.eligibility.matchedBy === 'label'
+                  ? `Incident via label (${incident.issueType ?? 'Jira issue'})`
+                  : `Incident (${incident.issueType ?? 'Eligible'})`
+                : 'Not incident'}
             </Badge>
             <Badge variant="neutral">{incident.status ?? 'Unknown status'}</Badge>
           </div>

@@ -4,6 +4,19 @@ import {
   type LiveIssueAnalysis,
 } from './live-incident-service';
 
+export type RovoLookupErrorType =
+  | 'INVALID_ISSUE_KEY'
+  | 'ISSUE_NOT_FOUND'
+  | 'PERMISSION_DENIED'
+  | 'RATE_LIMITED'
+  | 'API_ERROR';
+
+const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+export function isValidJiraIssueKey(issueKey: string | null): boolean {
+  return Boolean(issueKey && JIRA_KEY_PATTERN.test(issueKey.trim().toUpperCase()));
+}
+
 export function extractIssueKeyInput(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') {
     return null;
@@ -27,26 +40,124 @@ export function extractIssueKeyInput(payload: unknown): string | null {
   return null;
 }
 
-export async function executeFindSimilarIncidents(
-  payload: unknown,
-  dataSource: JiraReadDataSource,
-  formatError: (err: unknown) => string = (err) =>
-    err instanceof Error ? err.message : 'Unexpected error communicating with Jira.',
-) {
-  const issueKey = extractIssueKeyInput(payload);
+export function buildRovoLookupFailure(options: {
+  issueKey: string | null;
+  error: unknown;
+  operationDescription: string;
+  formatError?: (err: unknown) => string;
+}): {
+  ok: false;
+  lookupFailed: true;
+  analysisStatus: 'lookup-failed';
+  errorType: RovoLookupErrorType;
+  issueKey: string | null;
+  error: string;
+  matches?: undefined;
+  linkedActions?: undefined;
+  matchedIncidentsWithActions?: undefined;
+} {
+  const formatter =
+    options.formatError ??
+    ((err: unknown) => (err instanceof Error ? err.message : 'Unexpected error communicating with Jira.'));
+  const rawMessage = formatter(options.error);
+  const lower = rawMessage.toLowerCase();
+
+  let errorType: RovoLookupErrorType = 'API_ERROR';
+  let detail = rawMessage;
+
+  if (
+    lower.includes('404') ||
+    lower.includes('downstream_not_found') ||
+    lower.includes('does not exist') ||
+    lower.includes('not found')
+  ) {
+    errorType = 'ISSUE_NOT_FOUND';
+    detail = options.issueKey
+      ? `Jira issue ${options.issueKey} was not found (HTTP 404). It may have been deleted or moved, or you may lack permission to view it.`
+      : rawMessage;
+  } else if (
+    lower.includes('401') ||
+    lower.includes('403') ||
+    lower.includes('permission') ||
+    lower.includes('needs_authentication_err') ||
+    lower.includes('unauthorized')
+  ) {
+    errorType = 'PERMISSION_DENIED';
+  } else if (lower.includes('429') || lower.includes('rate limit')) {
+    errorType = 'RATE_LIMITED';
+  }
+
+  return {
+    ok: false,
+    lookupFailed: true,
+    analysisStatus: 'lookup-failed',
+    errorType,
+    issueKey: options.issueKey,
+    error: detail,
+  };
+}
+
+function validateKeyOrFailure(
+  issueKey: string | null,
+  missingMessage: string,
+): {
+  ok: false;
+  lookupFailed: true;
+  analysisStatus: 'lookup-failed';
+  errorType: 'INVALID_ISSUE_KEY';
+  issueKey: string | null;
+  error: string;
+  matches?: undefined;
+  linkedActions?: undefined;
+  matchedIncidentsWithActions?: undefined;
+} | null {
   if (!issueKey) {
     return {
       ok: false,
-      error: 'Jira issue key (issueKey) is required to find similar historical incidents.',
+      lookupFailed: true,
+      analysisStatus: 'lookup-failed',
+      errorType: 'INVALID_ISSUE_KEY',
+      issueKey: null,
+      error: missingMessage,
     };
   }
+  if (!isValidJiraIssueKey(issueKey)) {
+    return {
+      ok: false,
+      lookupFailed: true,
+      analysisStatus: 'lookup-failed',
+      errorType: 'INVALID_ISSUE_KEY',
+      issueKey,
+      error: `Invalid Jira issue key "${issueKey}". Expected PROJECT-123 format (for example MOBL-174).`,
+    };
+  }
+  return null;
+}
+
+export async function executeFindSimilarIncidents(
+  payload: unknown,
+  dataSource: JiraReadDataSource,
+  formatError?: (err: unknown) => string,
+) {
+  const issueKey = extractIssueKeyInput(payload);
+  const invalid = validateKeyOrFailure(
+    issueKey,
+    'Jira issue key (issueKey) is required to find similar historical incidents.',
+  );
+  if (invalid) return invalid;
 
   try {
-    const analysis = await analyzeLiveJiraIssue({ issueKey, dataSource });
+    const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource });
     return {
       ok: true,
+      lookupFailed: false,
+      error: undefined as string | undefined,
+      errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
+      summary: analysis.assessment.summary,
+      issueType: analysis.assessment.issueType,
       eligible: analysis.assessment.eligibility.eligible,
+      eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       eligibilityReason: analysis.assessment.eligibility.reason,
       analysisStatus: analysis.assessment.analysisStatus,
       algorithmVersion: analysis.assessment.algorithmVersion,
@@ -70,29 +181,32 @@ export async function executeFindSimilarIncidents(
       limitations: analysis.limitations,
     };
   } catch (error) {
-    return {
-      ok: false,
-      error: formatError(error),
-    };
+    return buildRovoLookupFailure({
+      issueKey,
+      error,
+      operationDescription: 'finding similar incidents',
+      formatError,
+    });
   }
 }
 
 export async function executeGetLinkedCorrectiveActions(
   payload: unknown,
   dataSource: JiraReadDataSource,
-  formatError: (err: unknown) => string = (err) =>
-    err instanceof Error ? err.message : 'Unexpected error communicating with Jira.',
+  formatError?: (err: unknown) => string,
 ) {
   const issueKey = extractIssueKeyInput(payload);
-  if (!issueKey) {
-    return {
-      ok: false,
-      error: 'Jira issue key (issueKey) is required to retrieve linked corrective actions.',
-    };
-  }
+  const invalid = validateKeyOrFailure(
+    issueKey,
+    'Jira issue key (issueKey) is required to retrieve linked corrective actions.',
+  );
+  if (invalid) return invalid;
 
   try {
-    const analysis: LiveIssueAnalysis = await analyzeLiveJiraIssue({ issueKey, dataSource });
+    const analysis: LiveIssueAnalysis = await analyzeLiveJiraIssue({
+      issueKey: issueKey!,
+      dataSource,
+    });
     const linkedActions = analysis.matches.flatMap((m) =>
       m.correctiveActions.map((action) => ({
         actionKey: action.issueKey,
@@ -112,8 +226,12 @@ export async function executeGetLinkedCorrectiveActions(
 
     return {
       ok: true,
+      lookupFailed: false,
+      error: undefined as string | undefined,
+      errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
       eligible: analysis.assessment.eligibility.eligible,
+      eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       analysisStatus: analysis.assessment.analysisStatus,
       matchedHistoricalIncidentKeys: analysis.matches.map((m) => m.historicalIssueKey),
       linkedActionsCount: linkedActions.length,
@@ -125,34 +243,39 @@ export async function executeGetLinkedCorrectiveActions(
           : `${linkedActions.length} linked corrective action(s) found via explicit Jira relationships.`,
     };
   } catch (error) {
-    return {
-      ok: false,
-      error: formatError(error),
-    };
+    return buildRovoLookupFailure({
+      issueKey,
+      error,
+      operationDescription: 'getting linked corrective actions',
+      formatError,
+    });
   }
 }
 
 export async function executeSummarizeRemediationEvidence(
   payload: unknown,
   dataSource: JiraReadDataSource,
-  formatError: (err: unknown) => string = (err) =>
-    err instanceof Error ? err.message : 'Unexpected error communicating with Jira.',
+  formatError?: (err: unknown) => string,
 ) {
   const issueKey = extractIssueKeyInput(payload);
-  if (!issueKey) {
-    return {
-      ok: false,
-      error: 'Jira issue key (issueKey) is required to summarize remediation evidence.',
-    };
-  }
+  const invalid = validateKeyOrFailure(
+    issueKey,
+    'Jira issue key (issueKey) is required to summarize remediation evidence.',
+  );
+  if (invalid) return invalid;
 
   try {
-    const analysis = await analyzeLiveJiraIssue({ issueKey, dataSource });
+    const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource });
     return {
       ok: true,
+      lookupFailed: false,
+      error: undefined as string | undefined,
+      errorType: undefined as RovoLookupErrorType | undefined,
       issueKey: analysis.assessment.issueKey,
       summary: analysis.assessment.summary,
+      issueType: analysis.assessment.issueType,
       eligible: analysis.assessment.eligibility.eligible,
+      eligibilityBasis: analysis.assessment.eligibility.matchedBy,
       eligibilityReason: analysis.assessment.eligibility.reason,
       analysisStatus: analysis.assessment.analysisStatus,
       algorithmVersion: analysis.assessment.algorithmVersion,
@@ -181,9 +304,11 @@ export async function executeSummarizeRemediationEvidence(
       limitations: analysis.limitations,
     };
   } catch (error) {
-    return {
-      ok: false,
-      error: formatError(error),
-    };
+    return buildRovoLookupFailure({
+      issueKey,
+      error,
+      operationDescription: 'summarizing remediation evidence',
+      formatError,
+    });
   }
 }

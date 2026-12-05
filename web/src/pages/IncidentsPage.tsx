@@ -140,8 +140,19 @@ export function IncidentsPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-inkMuted">
                         <span className="font-mono">
-                          {inc.components[0] ?? inc.issueType ?? 'Unassigned'}
+                          {inc.components[0] ??
+                            inc.labels
+                              .find((l) => l.toLowerCase().startsWith('svc-') && l.length > 4)
+                              ?.slice(4)
+                              .toLowerCase() ??
+                            inc.issueType ??
+                            'Unassigned'}
                         </span>
+                        {inc.analysis.assessment.eligibility.matchedBy === 'label' && (
+                          <div className="mt-0.5 text-[11px] text-inkSubtle">
+                            {inc.issueType ?? 'Issue'} · incident label
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         {topMatch ? (

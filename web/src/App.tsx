@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MemoryRouter, Navigate, NavigationType, Route, Router, Routes } from 'react-router-dom';
-import type { JiraProjectOption } from '@core/sample-data-loader';
+import { SAMPLE_LOAD_STEPS, type JiraProjectOption, type SampleLoadStepId } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { AppShell } from '@/components/AppShell';
 import {
   SampleDataConfirmationDialog,
+  SampleDataProgressPanel,
+  STEP_DISPLAY_LABELS,
   type SampleDataPendingConfirmation,
+  type SampleOperationProgressState,
+  type SampleProgressStepView,
 } from '@/components/SampleDataControls';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,8 +20,8 @@ import {
 import {
   fetchSampleProjects,
   fetchWorkspaceSnapshot,
-  triggerLoadSampleIncidents,
-  triggerRemoveSampleData,
+  triggerLoadSampleStep,
+  triggerRemoveSampleStep,
 } from '@/lib/workspace-client';
 import { EvaluationLabPage } from '@/pages/EvaluationLabPage';
 import { IncidentDetailPage } from '@/pages/IncidentDetailPage';
@@ -54,6 +58,7 @@ export default function App() {
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] =
     useState<SampleDataPendingConfirmation | null>(null);
+  const [sampleProgress, setSampleProgress] = useState<SampleOperationProgressState | null>(null);
 
   const [forgeNav, setForgeNav] = useState<{
     navigator: ForgeHistoryAdapter;
@@ -142,6 +147,7 @@ export default function App() {
   const handleModeChange = (nextMode: WorkspaceMode) => {
     setSampleError(null);
     setSampleNotice(null);
+    setSampleProgress(null);
     setMode(nextMode);
   };
 
@@ -171,29 +177,187 @@ export default function App() {
     });
   };
 
-  const handleConfirmSampleAction = async () => {
-    if (!pendingConfirmation) return;
-    const activeConfirmation = pendingConfirmation;
+  const executeLoadStepsFromIndex = async (
+    projectKey: string,
+    startIndex: number,
+    initialSteps: SampleProgressStepView[],
+  ) => {
+    let steps = [...initialSteps];
     setSampleMutating(true);
     setSampleError(null);
     setSampleNotice(null);
+
     try {
-      if (activeConfirmation.kind === 'load') {
-        const result = await triggerLoadSampleIncidents(activeConfirmation.projectKey);
-        setSampleNotice(result.message);
-      } else {
-        const result = await triggerRemoveSampleData();
-        setSampleNotice(result.message);
+      for (let i = startIndex; i < SAMPLE_LOAD_STEPS.length; i += 1) {
+        const stepId = SAMPLE_LOAD_STEPS[i] as SampleLoadStepId;
+        steps = steps.map((s, idx) =>
+          idx === i ? { ...s, status: 'running', detail: null } : s,
+        );
+        setSampleProgress({
+          kind: 'load',
+          projectKey,
+          running: true,
+          steps,
+          failedStepIndex: null,
+          errorMessage: null,
+        });
+
+        try {
+          const res = await triggerLoadSampleStep(projectKey, stepId);
+          steps = steps.map((s, idx) =>
+            idx === i
+              ? {
+                  ...s,
+                  status: 'done',
+                  createdCount: res.createdCount,
+                  reusedCount: res.reusedCount,
+                  durationMs: res.durationMs,
+                  detail: res.message,
+                }
+              : s,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : `Step ${stepId} failed.`;
+          steps = steps.map((s, idx) =>
+            idx === i ? { ...s, status: 'failed', detail: msg } : s,
+          );
+          setSampleProgress({
+            kind: 'load',
+            projectKey,
+            running: false,
+            steps,
+            failedStepIndex: i,
+            errorMessage: msg,
+          });
+          setSampleError(msg);
+          return;
+        }
       }
-      setPendingConfirmation(null);
-      await loadSnapshot('live');
-    } catch (err) {
-      setPendingConfirmation(null);
-      setSampleError(
-        err instanceof Error ? err.message : 'Unable to complete Jira sample data operation.',
+
+      const totalCreated = steps.reduce((sum, s) => sum + s.createdCount, 0);
+      const totalReused = steps.reduce((sum, s) => sum + s.reusedCount, 0);
+      setSampleProgress({
+        kind: 'load',
+        projectKey,
+        running: false,
+        steps,
+        failedStepIndex: null,
+        errorMessage: null,
+      });
+      setSampleNotice(
+        `Sample data steps finished in ${projectKey}: ${totalCreated} created/linked/transitioned, ${totalReused} reused.`,
       );
+      await loadSnapshot('live');
     } finally {
       setSampleMutating(false);
+    }
+  };
+
+  const executeRemovalBatches = async () => {
+    setSampleMutating(true);
+    setSampleError(null);
+    setSampleNotice(null);
+    const steps: SampleProgressStepView[] = [];
+
+    try {
+      for (let batchNum = 1; batchNum <= 10; batchNum += 1) {
+        const currentIdx = batchNum - 1;
+        steps.push({
+          id: `remove-batch-${batchNum}`,
+          label: `Delete remedytrace-demo batch ${batchNum}`,
+          status: 'running',
+          createdCount: 0,
+          reusedCount: 0,
+          durationMs: null,
+          detail: null,
+        });
+        setSampleProgress({
+          kind: 'remove',
+          projectKey: selectedProjectKey || 'ALL',
+          running: true,
+          steps: [...steps],
+          failedStepIndex: null,
+          errorMessage: null,
+        });
+
+        try {
+          const res = await triggerRemoveSampleStep();
+          steps[currentIdx] = {
+            ...steps[currentIdx],
+            status: 'done',
+            createdCount: res.deletedCount,
+            reusedCount: res.skippedNonDemoKeys.length,
+            durationMs: res.durationMs,
+            detail: res.message,
+          };
+          if (!res.hasMore) break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Sample removal batch failed.';
+          steps[currentIdx] = { ...steps[currentIdx], status: 'failed', detail: msg };
+          setSampleProgress({
+            kind: 'remove',
+            projectKey: selectedProjectKey || 'ALL',
+            running: false,
+            steps: [...steps],
+            failedStepIndex: currentIdx,
+            errorMessage: msg,
+          });
+          setSampleError(msg);
+          return;
+        }
+      }
+
+      const deletedTotal = steps.reduce((sum, s) => sum + s.createdCount, 0);
+      setSampleProgress({
+        kind: 'remove',
+        projectKey: selectedProjectKey || 'ALL',
+        running: false,
+        steps: [...steps],
+        failedStepIndex: null,
+        errorMessage: null,
+      });
+      setSampleNotice(
+        deletedTotal === 0
+          ? 'No issues labeled remedytrace-demo were found to remove.'
+          : `Removed ${deletedTotal} sample issues labeled remedytrace-demo across ${steps.length} batch(es).`,
+      );
+      await loadSnapshot('live');
+    } finally {
+      setSampleMutating(false);
+    }
+  };
+
+  const handleConfirmSampleAction = async () => {
+    if (!pendingConfirmation) return;
+    const activeConfirmation = pendingConfirmation;
+    setPendingConfirmation(null);
+
+    if (activeConfirmation.kind === 'load') {
+      const initialSteps: SampleProgressStepView[] = SAMPLE_LOAD_STEPS.map((id) => ({
+        id,
+        label: STEP_DISPLAY_LABELS[id],
+        status: 'pending',
+        createdCount: 0,
+        reusedCount: 0,
+        durationMs: null,
+        detail: null,
+      }));
+      await executeLoadStepsFromIndex(activeConfirmation.projectKey, 0, initialSteps);
+    } else {
+      await executeRemovalBatches();
+    }
+  };
+
+  const handleResumeProgress = async () => {
+    if (!sampleProgress || sampleProgress.failedStepIndex === null) return;
+    if (sampleProgress.kind === 'load') {
+      await executeLoadStepsFromIndex(
+        sampleProgress.projectKey,
+        sampleProgress.failedStepIndex,
+        sampleProgress.steps,
+      );
+    } else {
+      await executeRemovalBatches();
     }
   };
 
@@ -281,6 +445,13 @@ export default function App() {
         setSampleError(null);
       }}
     >
+      <SampleDataProgressPanel
+        progress={sampleProgress}
+        onResume={() => {
+          void handleResumeProgress();
+        }}
+        onDismiss={() => setSampleProgress(null)}
+      />
       {content}
       <SampleDataConfirmationDialog
         confirmation={pendingConfirmation}

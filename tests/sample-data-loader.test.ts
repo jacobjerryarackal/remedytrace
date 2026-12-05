@@ -11,13 +11,21 @@ import {
   formatSampleSummary,
   loadSampleDataIntoJira,
   removeSampleDataFromJira,
+  runSampleLoadStep,
+  runSampleRemoveStep,
   SAMPLE_DATA_LABEL,
+  SAMPLE_LOAD_STEPS,
   type CreateJiraIssuePayload,
   type ExistingSampleIssueRecord,
   type JiraSampleDataGateway,
   type ProjectComponentOption,
   type ProjectIssueTypeOption,
 } from '../src/core/sample-data-loader';
+import {
+  createAsUserSampleDataGateway,
+  executeWithRateLimitBackoff,
+} from '../src/jira/sample-data-client';
+import type { RequestJiraLike } from '../src/jira/jira-discovery-client';
 
 interface MockStoredIssue {
   key: string;
@@ -349,7 +357,7 @@ describe('Phase 5 Jira sample data loader & matcher parity', () => {
         actorAccountId: 'acct-1',
         gateway: env.gateway,
       }),
-    ).rejects.toThrow(/Loading sample incidents was denied by Jira permissions/i);
+    ).rejects.toThrow(/Loading sample .* was denied by Jira permissions/i);
   });
 
   test('live matcher reproduces exact 6 repeat pairs and 0 decoy false positives on Jira-created sample issues', async () => {
@@ -403,5 +411,188 @@ describe('Phase 5 Jira sample data loader & matcher parity', () => {
     // Verify all 10 offline evaluation cases maintain identical top-1 match presence & tier
     expect(offlineEval.engineMetrics.decoyFalsePositiveCount).toBe(0);
     expect(offlineEval.caseOutcomes).toHaveLength(EVALUATION_CASES.length);
+  });
+
+  test('executes 5 resumable bulk steps, resumes after partial failure with 0 duplicates, and removes in bounded batches', async () => {
+    const env = createStatefulMockJiraEnvironment({
+      hasIncidentIssueType: false,
+      extraNonDemoIssue: true,
+    });
+
+    let bulkCalls = 0;
+    let linkCalls = 0;
+    const bulkGateway: JiraSampleDataGateway = {
+      ...env.gateway,
+      async createIssuesBulk(payloads) {
+        bulkCalls += 1;
+        // Simulate transient failure on Batch 2 first attempt
+        if (bulkCalls === 2) {
+          throw new Error('Transient Jira timeout (HTTP 429) during batch 2');
+        }
+        const createdKeys: string[] = [];
+        for (const p of payloads) {
+          const res = await env.gateway.createIssue(p);
+          createdKeys.push(res.key);
+        }
+        return { createdKeys, errors: [] };
+      },
+      async createIssueLink(opts) {
+        linkCalls += 1;
+        await env.gateway.createIssueLink(opts);
+      },
+    };
+
+    const batch1Res = await runSampleLoadStep({
+      projectKey: 'MOBL',
+      step: 'incident-batch-1',
+      actorAccountId: 'acct-1',
+      gateway: bulkGateway,
+    });
+    expect(batch1Res.createdCount).toBe(12);
+    expect(batch1Res.durationMs).toBeGreaterThanOrEqual(0);
+
+    await expect(
+      runSampleLoadStep({
+        projectKey: 'MOBL',
+        step: 'incident-batch-2',
+        actorAccountId: 'acct-1',
+        gateway: bulkGateway,
+      }),
+    ).rejects.toThrow(/rate limits/i);
+
+    // Resume from failed step cleanly
+    for (const step of SAMPLE_LOAD_STEPS) {
+      await runSampleLoadStep({
+        projectKey: 'MOBL',
+        step,
+        actorAccountId: 'acct-1',
+        gateway: bulkGateway,
+      });
+    }
+
+    // Re-run issue-links to verify duplicate-link prevention
+    const relinkRes = await runSampleLoadStep({
+      projectKey: 'MOBL',
+      step: 'issue-links',
+      actorAccountId: 'acct-1',
+      gateway: bulkGateway,
+    });
+    expect(relinkRes.createdCount).toBe(0);
+    expect(relinkRes.reusedCount).toBe(7);
+    expect(linkCalls).toBe(7);
+    expect(env.store.size).toBe(33); // 25 incidents + 7 actions + 1 untouched MOBL-1
+
+    // Resumable batch removal (batchSize: 15 -> 3 steps: 15, 15, 2)
+    const del1 = await runSampleRemoveStep({
+      projectKey: 'MOBL',
+      batchSize: 15,
+      gateway: bulkGateway,
+    });
+    expect(del1.deletedCount).toBe(15);
+    expect(del1.hasMore).toBe(true);
+    expect(del1.skippedNonDemoKeys).toEqual(['MOBL-1']);
+
+    const del2 = await runSampleRemoveStep({
+      projectKey: 'MOBL',
+      batchSize: 15,
+      gateway: bulkGateway,
+    });
+    expect(del2.deletedCount).toBe(15);
+    expect(del2.hasMore).toBe(true);
+
+    const del3 = await runSampleRemoveStep({
+      projectKey: 'MOBL',
+      batchSize: 15,
+      gateway: bulkGateway,
+    });
+    expect(del3.deletedCount).toBe(2);
+    expect(del3.hasMore).toBe(false);
+    expect(env.store.has('MOBL-1')).toBe(true);
+    expect(env.store.size).toBe(1);
+  });
+
+  test('handles HTTP 429 rate limits with capped exponential backoff and bulk endpoint parsing', async () => {
+    const delays: number[] = [];
+    let attempt = 0;
+
+    const resp = await executeWithRateLimitBackoff(
+      async () => {
+        attempt += 1;
+        if (attempt <= 2) {
+          return {
+            status: 429,
+            headers: { get: (h: string) => (h === 'retry-after' && attempt === 2 ? '5' : null) },
+          };
+        }
+        return { status: 200 };
+      },
+      {
+        maxRetries: 3,
+        baseDelayMs: 250,
+        maxDelayMs: 2000,
+        sleepFn: async (ms) => {
+          delays.push(ms);
+        },
+      },
+    );
+
+    expect(resp.status).toBe(200);
+    expect(attempt).toBe(3);
+    expect(delays).toEqual([250, 2000]);
+
+    // Verify gateway createIssuesBulk calls /rest/api/3/issue/bulk and retries 400 screen field errors
+    const calls: string[] = [];
+    const gateway = createAsUserSampleDataGateway(
+      async (url, opts) => {
+        calls.push(String(url));
+        const body = JSON.parse(String(opts?.body ?? '{}')) as {
+          issueUpdates: Array<{ fields: Record<string, unknown> }>;
+        };
+        if (body.issueUpdates[0]?.fields.duedate !== undefined) {
+          return {
+            ok: false,
+            status: 400,
+            statusText: 'Bad Request',
+            headers: { get: () => null },
+            text: async () => '',
+            json: async () => ({
+              issues: [],
+              errors: [
+                {
+                  failedElementNumber: 0,
+                  status: 400,
+                  elementErrors: { errors: { duedate: 'Not on create screen' } },
+                },
+              ],
+            }),
+          } as unknown as Awaited<ReturnType<RequestJiraLike>>;
+        }
+        return {
+          ok: true,
+          status: 201,
+          statusText: 'Created',
+          headers: { get: () => null },
+          text: async () => '',
+          json: async () => ({ issues: [{ id: '1', key: 'MOBL-201' }], errors: [] }),
+        } as unknown as Awaited<ReturnType<RequestJiraLike>>;
+      },
+      { sleepFn: async () => {} },
+    );
+
+    const bulkRes = await gateway.createIssuesBulk!([
+      {
+        fields: {
+          project: { key: 'MOBL' },
+          issuetype: { id: '10002' },
+          summary: '[DEMO] Test action',
+          labels: ['corrective-action', 'remedytrace-demo'],
+          duedate: '2026-10-01',
+        },
+      },
+    ]);
+
+    expect(bulkRes.createdKeys).toEqual(['MOBL-201']);
+    expect(bulkRes.errors).toEqual([]);
+    expect(calls).toHaveLength(2);
   });
 });

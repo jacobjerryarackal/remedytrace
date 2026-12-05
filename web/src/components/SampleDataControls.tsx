@@ -1,5 +1,6 @@
 import React from 'react';
-import type { JiraProjectOption } from '@core/sample-data-loader';
+import type { JiraProjectOption, SampleLoadStepId } from '@core/sample-data-loader';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
 export type SampleDataPendingConfirmation =
@@ -12,6 +13,125 @@ export type SampleDataPendingConfirmation =
       kind: 'remove';
       sampleDataCount: number;
     };
+
+export interface SampleProgressStepView {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'failed';
+  createdCount: number;
+  reusedCount: number;
+  durationMs: number | null;
+  detail: string | null;
+}
+
+export interface SampleOperationProgressState {
+  kind: 'load' | 'remove';
+  projectKey: string;
+  running: boolean;
+  steps: SampleProgressStepView[];
+  failedStepIndex: number | null;
+  errorMessage: string | null;
+}
+
+export const STEP_DISPLAY_LABELS: Record<SampleLoadStepId, string> = {
+  'incident-batch-1': '1 · Incident batch 1 (origins & early pool)',
+  'incident-batch-2': '2 · Incident batch 2 (repeat & edge incidents)',
+  'corrective-actions': '3 · Corrective actions (7 tasks)',
+  'issue-links': '4 · Explicit Jira issue links',
+  'status-transitions': '5 · Completed status transitions',
+};
+
+export function SampleDataProgressPanel({
+  progress,
+  onResume,
+  onDismiss,
+}: {
+  progress: SampleOperationProgressState | null;
+  onResume: () => void;
+  onDismiss: () => void;
+}) {
+  if (!progress) return null;
+
+  const completedCount = progress.steps.filter((s) => s.status === 'done').length;
+
+  return (
+    <section
+      aria-label="Sample data operation progress"
+      data-testid="sample-progress-panel"
+      className="mb-4 rounded-md border border-borderStrong bg-surface p-4 text-xs"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderHairline pb-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-ink">
+            {progress.kind === 'load'
+              ? `Loading sample data into ${progress.projectKey}`
+              : 'Removing sample data (remedytrace-demo only)'}
+          </span>
+          <Badge variant={progress.errorMessage ? 'critical' : progress.running ? 'accent' : 'success'}>
+            {progress.errorMessage
+              ? 'Paused on error'
+              : progress.running
+                ? 'Running step...'
+                : 'Completed'}
+          </Badge>
+          <span className="font-mono tabular-nums text-inkSubtle">
+            {completedCount}/{progress.steps.length} steps
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {!progress.running && progress.errorMessage && (
+            <Button variant="default" size="sm" onClick={onResume}>
+              Resume from failed step
+            </Button>
+          )}
+          {!progress.running && (
+            <Button variant="ghost" size="sm" onClick={onDismiss}>
+              Dismiss
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <ul className="mt-3 space-y-1.5">
+        {progress.steps.map((step) => (
+          <li
+            key={step.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-borderHairline bg-canvas px-3 py-1.5"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={
+                  step.status === 'done'
+                    ? 'success'
+                    : step.status === 'failed'
+                      ? 'critical'
+                      : step.status === 'running'
+                        ? 'accent'
+                        : 'neutral'
+                }
+              >
+                {step.status}
+              </Badge>
+              <span className="font-medium text-ink">{step.label}</span>
+            </div>
+            <div className="font-mono tabular-nums text-inkMuted">
+              {step.status === 'done'
+                ? `${step.createdCount} ${progress.kind === 'load' ? 'created' : 'deleted'}, ${step.reusedCount} reused · ${step.durationMs ?? 0}ms`
+                : step.detail ?? ''}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {progress.errorMessage && (
+        <p role="alert" className="mt-2.5 font-medium text-critText">
+          {progress.errorMessage}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export function SampleDataConfirmationDialog({
   confirmation,
@@ -56,8 +176,8 @@ export function SampleDataConfirmationDialog({
               </strong>
             </p>
             <p>
-              This action creates up to 25 incident fixtures and 7 corrective actions tagged{' '}
-              <code className="font-mono text-ink">remedytrace-demo</code> with{' '}
+              Loads 25 deterministic incidents and 7 corrective actions across 5 resumable steps,
+              tagged <code className="font-mono text-ink">remedytrace-demo</code> with{' '}
               <code className="font-mono text-ink">[DEMO]</code> Jira summary prefixes. Already
               loaded sample issues and links are reused cleanly without creating duplicates, and
               unrelated Jira issues are never modified.
@@ -76,8 +196,8 @@ export function SampleDataConfirmationDialog({
             </p>
             <p>
               Only issues carrying the explicit{' '}
-              <code className="font-mono text-ink">remedytrace-demo</code> label will be deleted.
-              Unlabeled Jira issues are never modified or deleted.
+              <code className="font-mono text-ink">remedytrace-demo</code> label will be deleted in
+              batches. Unlabeled Jira issues are never modified or deleted.
             </p>
           </div>
         )}

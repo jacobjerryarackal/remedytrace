@@ -117,7 +117,16 @@ async function run() {
       throw new Error('Load confirmation dialog did not identify target project MOBL');
     }
     await page.getByRole('button', { name: 'Cancel' }).click();
-    results.assertions.push('Accurate permission wording & confirmation dialog verified before Load');
+
+    // A1b) Confirm Load triggers 5 resumable steps progress panel
+    await page.getByRole('button', { name: 'Load sample incidents' }).click();
+    await page.getByRole('button', { name: /Confirm load into/ }).click();
+    await page.getByTestId('sample-progress-panel').waitFor();
+    const progressText = await page.getByTestId('sample-progress-panel').innerText();
+    if (!progressText.includes('5/5 steps')) {
+      throw new Error(`Expected 5/5 completed steps in sample-progress-panel, got: ${progressText}`);
+    }
+    results.assertions.push('Accurate permission wording, confirmation dialog, and 5/5 resumable step progress verified');
 
     // B) Permission error check (?sampleError=403 after confirmation click)
     await page.goto(`${baseUrl}?sampleError=403`, { waitUntil: 'networkidle' });

@@ -9,6 +9,13 @@ export const DEFAULT_INCIDENT_ISSUE_TYPES = [
 
 export const DEFAULT_INCIDENT_LABELS = ['incident'] as const;
 
+export const NON_INCIDENT_ACTION_LABELS = [
+  'corrective-action',
+  'remediation',
+  'postmortem-action',
+  'follow-up',
+] as const;
+
 export const DEFAULT_SEARCH_LOOKBACK_DAYS = 365;
 
 export interface ProjectIncidentRule {
@@ -83,10 +90,26 @@ export function classifyIncidentEligibility(
   }
 
   if (matchedLabels.length > 0) {
+    const actionLabelMatch = input.labels.find((l) =>
+      (NON_INCIDENT_ACTION_LABELS as readonly string[]).includes(normalize(l)),
+    );
+    if (actionLabelMatch) {
+      return {
+        eligible: false,
+        matchedBy: 'none',
+        reason: `Issue ${input.key} (${input.issueType ?? 'Unknown type'}) carries corrective-action label "${actionLabelMatch}" and is not typed as an incident; corrective actions are excluded from incident matching.`,
+        issueType: input.issueType,
+        matchedLabels: [],
+        warnings: [
+          'Corrective-action issues are never treated as incidents unless explicitly typed as an Incident.',
+        ],
+      };
+    }
+
     return {
       eligible: true,
       matchedBy: 'label',
-      reason: `Eligible via explicit incident label (${matchedLabels.join(', ')}).`,
+      reason: `Eligible via explicit incident label (${matchedLabels.join(', ')}) on Jira issue type "${input.issueType ?? 'Unknown'}".`,
       issueType: input.issueType,
       matchedLabels,
       warnings: [],

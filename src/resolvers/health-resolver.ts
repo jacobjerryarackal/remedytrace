@@ -41,9 +41,14 @@ import {
   formatSampleDataPermissionError,
   loadSampleDataIntoJira,
   removeSampleDataFromJira,
+  runSampleLoadStep,
+  runSampleRemoveStep,
   type JiraProjectOption,
   type LoadSampleIncidentsResult,
   type RemoveSampleDataResult,
+  type RemoveSampleStepResult,
+  type SampleLoadStepId,
+  type SampleLoadStepResult,
 } from '../core/sample-data-loader';
 
 const resolver = new Resolver();
@@ -443,5 +448,77 @@ resolver.define<{ projectKey?: string }, { data?: RemoveSampleDataResult; error?
     }
   },
 );
+
+resolver.define<
+  { projectKey?: string; step?: SampleLoadStepId },
+  { data?: SampleLoadStepResult; error?: string }
+>('loadSampleStep', async ({ payload, context }) => {
+  try {
+    const projectKey = typeof payload?.projectKey === 'string' ? payload.projectKey : '';
+    const step = payload?.step;
+    if (
+      step !== 'incident-batch-1' &&
+      step !== 'incident-batch-2' &&
+      step !== 'corrective-actions' &&
+      step !== 'issue-links' &&
+      step !== 'status-transitions'
+    ) {
+      return { error: `Invalid sample-data step "${String(step)}".` };
+    }
+    const accountId =
+      context && typeof (context as { accountId?: unknown }).accountId === 'string'
+        ? (context as { accountId: string }).accountId
+        : null;
+    const gateway = createAsUserSampleDataGateway();
+    const data = await runSampleLoadStep({
+      projectKey,
+      step,
+      actorAccountId: accountId,
+      gateway,
+    });
+    console.info('loadSampleStep completed', {
+      step: data.step,
+      projectKey: data.projectKey,
+      createdCount: data.createdCount,
+      reusedCount: data.reusedCount,
+      durationMs: data.durationMs,
+    });
+    return { data };
+  } catch (error) {
+    const message = formatSampleDataPermissionError(error, 'Loading sample step');
+    console.error('loadSampleStep failed:', { step: payload?.step, message });
+    return { error: message };
+  }
+});
+
+resolver.define<
+  { projectKey?: string; batchSize?: number },
+  { data?: RemoveSampleStepResult; error?: string }
+>('removeSampleStep', async ({ payload }) => {
+  try {
+    const projectKey =
+      typeof payload?.projectKey === 'string' && payload.projectKey.trim()
+        ? payload.projectKey.trim()
+        : undefined;
+    const batchSize = typeof payload?.batchSize === 'number' ? payload.batchSize : undefined;
+    const gateway = createAsUserSampleDataGateway();
+    const data = await runSampleRemoveStep({
+      projectKey,
+      batchSize,
+      gateway,
+    });
+    console.info('removeSampleStep completed', {
+      deletedCount: data.deletedCount,
+      remainingCount: data.remainingCount,
+      hasMore: data.hasMore,
+      durationMs: data.durationMs,
+    });
+    return { data };
+  } catch (error) {
+    const message = formatSampleDataPermissionError(error, 'Removing sample batch');
+    console.error('removeSampleStep failed:', message);
+    return { error: message };
+  }
+});
 
 export const handler = resolver.getDefinitions();
