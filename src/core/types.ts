@@ -60,6 +60,7 @@ export interface JiraSearchProofResponse {
 
 import type { JiraDiscoveryReport } from './jira-discovery';
 import type { GlobalIncidentOverview, LiveIssueAnalysis } from './live-incident-service';
+import type { AddCorrectiveActionCommentOutcome } from './corrective-action-comment';
 
 export interface RovoFoundationStatusResult {
   ok: boolean;
@@ -84,5 +85,15 @@ export interface LiveIssueAnalysisResponse {
 
 export interface GlobalIncidentOverviewResponse {
   data?: GlobalIncidentOverview;
+  error?: string;
+}
+
+export interface AddCorrectiveActionCommentPayload {
+  incidentIssueKey: string;
+  targetActionIssueKey: string;
+}
+
+export interface AddCorrectiveActionCommentResponse {
+  data?: AddCorrectiveActionCommentOutcome;
   error?: string;
 }

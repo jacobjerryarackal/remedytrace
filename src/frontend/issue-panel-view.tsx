@@ -1,10 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Heading,
   Inline,
   Link,
   Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
+  ModalTransition,
   SectionMessage,
   Spinner,
   Stack,
@@ -14,8 +20,12 @@ import {
 import { invoke, router } from '@forge/bridge';
 import { TypedDynamicTable } from './typed-dynamic-table';
 import type { CorrectiveActionStatus } from '../core/corrective-actions';
+import type { AddCorrectiveActionCommentOutcome } from '../core/corrective-action-comment';
+import { buildCorrectiveActionCommentBody } from '../core/escalation-draft';
 import type { LiveIssueAnalysis, LiveMatchedHistoricalIncident } from '../core/live-incident-service';
 import type {
+  AddCorrectiveActionCommentPayload,
+  AddCorrectiveActionCommentResponse,
   IssuePanelContextPayload,
   IssuePanelContextResponse,
   LiveIssueAnalysisResponse,
@@ -273,6 +283,99 @@ export function findUnfinishedWarning(
   return null;
 }
 
+export interface PendingCommentModalState {
+  incidentIssueKey: string;
+  targetActionIssueKey: string;
+  actionSummary: string;
+  matchedHistoricalIncidentKey: string;
+  exactCommentText: string;
+}
+
+export type SubmitCommentUiResult =
+  | { status: 'ignored-double-click' }
+  | { status: 'posted'; data: AddCorrectiveActionCommentOutcome }
+  | { status: 'duplicate'; data: AddCorrectiveActionCommentOutcome }
+  | { status: 'permission-denied'; message: string }
+  | { status: 'error'; message: string };
+
+/**
+ * Pure helper preparing confirmation modal state when the user clicks "Add comment".
+ * Never invokes any Jira write resolver on its own.
+ */
+export function openAddCommentConfirmation(options: {
+  analysis: LiveIssueAnalysis;
+  match: LiveMatchedHistoricalIncident;
+  action: LiveMatchedHistoricalIncident['correctiveActions'][number];
+  nowIso?: string;
+}): PendingCommentModalState {
+  return {
+    incidentIssueKey: options.analysis.assessment.issueKey,
+    targetActionIssueKey: options.action.issueKey,
+    actionSummary: cleanDisplayTitle(options.action.summary),
+    matchedHistoricalIncidentKey: options.match.historicalIssueKey,
+    exactCommentText: buildCorrectiveActionCommentBody({
+      currentIncidentKey: options.analysis.assessment.issueKey,
+      currentIncidentSummary: options.analysis.assessment.summary,
+      match: options.match,
+      action: options.action,
+      nowIso: options.nowIso,
+    }),
+  };
+}
+
+/**
+ * Confirmation submit handler with synchronous per-key double-click lock.
+ */
+export async function submitConfirmedCorrectiveActionComment(options: {
+  pending: PendingCommentModalState;
+  inFlightKeys: Set<string>;
+  invokeFn?: typeof invoke;
+}): Promise<SubmitCommentUiResult> {
+  const key = options.pending.targetActionIssueKey.trim().toUpperCase();
+  if (options.inFlightKeys.has(key)) {
+    return { status: 'ignored-double-click' };
+  }
+  options.inFlightKeys.add(key);
+  const invokeFn = options.invokeFn ?? invoke;
+
+  try {
+    const rawResponse = await invokeFn<
+      AddCorrectiveActionCommentPayload,
+      AddCorrectiveActionCommentResponse
+    >('addCorrectiveActionComment', {
+      incidentIssueKey: options.pending.incidentIssueKey,
+      targetActionIssueKey: options.pending.targetActionIssueKey,
+    });
+    const response = unwrapInvokeResponse<AddCorrectiveActionCommentResponse>(rawResponse);
+
+    if ('error' in response && response.error) {
+      return {
+        status: isPermissionDeniedError(response.error) ? 'permission-denied' : 'error',
+        message: response.error,
+      };
+    }
+
+    if (!('data' in response) || !response.data) {
+      return {
+        status: 'error',
+        message: 'Comment resolver returned an empty response.',
+      };
+    }
+
+    return response.data.duplicatePrevented
+      ? { status: 'duplicate', data: response.data }
+      : { status: 'posted', data: response.data };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to add Jira comment.';
+    return {
+      status: isPermissionDeniedError(msg) ? 'permission-denied' : 'error',
+      message: msg,
+    };
+  } finally {
+    options.inFlightKeys.delete(key);
+  }
+}
+
 export const IssuePanelPage = ({
   clients,
 }: {
@@ -284,6 +387,19 @@ export const IssuePanelPage = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadCounter, setReloadCounter] = useState<number>(0);
 
+  const [pendingComment, setPendingComment] = useState<PendingCommentModalState | null>(null);
+  const [commentSubmitting, setCommentSubmitting] = useState<boolean>(false);
+  const [commentModalError, setCommentModalError] = useState<{
+    message: string;
+    isPermissionDenied: boolean;
+  } | null>(null);
+  const [commentNotice, setCommentNotice] = useState<{
+    appearance: 'success' | 'information';
+    text: string;
+  } | null>(null);
+  const [commentedKeys, setCommentedKeys] = useState<Record<string, boolean>>({});
+  const inFlightCommentKeysRef = useRef<Set<string>>(new Set());
+
   const contextIssueKey = context !== undefined ? extractIssueKey(context) : null;
   const effectiveNowIso = clients?.nowIso ?? new Date().toISOString();
 
@@ -294,6 +410,65 @@ export const IssuePanelPage = ({
   const handleOpenFullView = useCallback(() => {
     void openFullRemedyTraceView(analysis?.assessment.issueKey ?? contextIssueKey, clients);
   }, [analysis?.assessment.issueKey, contextIssueKey, clients]);
+
+  const handleOpenCommentModal = useCallback(
+    (
+      match: LiveMatchedHistoricalIncident,
+      action: LiveMatchedHistoricalIncident['correctiveActions'][number],
+    ) => {
+      if (!analysis) return;
+      setCommentModalError(null);
+      setPendingComment(
+        openAddCommentConfirmation({
+          analysis,
+          match,
+          action,
+          nowIso: effectiveNowIso,
+        }),
+      );
+    },
+    [analysis, effectiveNowIso],
+  );
+
+  const handleCloseCommentModal = useCallback(() => {
+    if (commentSubmitting) return;
+    setPendingComment(null);
+    setCommentModalError(null);
+  }, [commentSubmitting]);
+
+  const handleConfirmPostComment = useCallback(async () => {
+    if (!pendingComment) return;
+    setCommentSubmitting(true);
+    setCommentModalError(null);
+
+    const result = await submitConfirmedCorrectiveActionComment({
+      pending: pendingComment,
+      inFlightKeys: inFlightCommentKeysRef.current,
+      invokeFn: clients?.invokeFn,
+    });
+
+    setCommentSubmitting(false);
+
+    if (result.status === 'ignored-double-click') {
+      return;
+    }
+
+    if (result.status === 'posted' || result.status === 'duplicate') {
+      const targetKey = pendingComment.targetActionIssueKey;
+      setCommentedKeys((prev) => ({ ...prev, [targetKey]: true }));
+      setCommentNotice({
+        appearance: result.status === 'posted' ? 'success' : 'information',
+        text: result.data.message,
+      });
+      setPendingComment(null);
+      return;
+    }
+
+    setCommentModalError({
+      message: result.message,
+      isPermissionDenied: result.status === 'permission-denied',
+    });
+  }, [pendingComment, clients]);
 
   useEffect(() => {
     if (context === undefined) {
@@ -378,6 +553,12 @@ export const IssuePanelPage = ({
       {unfinishedWarning && (
         <SectionMessage appearance="warning" title="Unfinished corrective action detected">
           <Text>{unfinishedWarning}</Text>
+        </SectionMessage>
+      )}
+
+      {commentNotice && (
+        <SectionMessage appearance={commentNotice.appearance} title="Corrective action comment">
+          <Text>{commentNotice.text}</Text>
         </SectionMessage>
       )}
 
@@ -466,6 +647,7 @@ export const IssuePanelPage = ({
                         { key: 'status', content: 'Status' },
                         { key: 'assignee', content: 'Assignee' },
                         { key: 'age', content: 'Days open / Due' },
+                        { key: 'followUp', content: 'Follow-up' },
                       ],
                     }}
                     rows={match.correctiveActions.map((action) => ({
@@ -520,6 +702,20 @@ export const IssuePanelPage = ({
                             </Text>
                           ),
                         },
+                        {
+                          key: 'followUp',
+                          content: action.isUnfinished ? (
+                            <Button
+                              appearance="subtle"
+                              isDisabled={Boolean(commentedKeys[action.issueKey])}
+                              onClick={() => handleOpenCommentModal(match, action)}
+                            >
+                              {commentedKeys[action.issueKey] ? 'Comment added' : 'Add comment'}
+                            </Button>
+                          ) : (
+                            <Text>-</Text>
+                          ),
+                        },
                       ],
                     }))}
                   />
@@ -569,6 +765,62 @@ export const IssuePanelPage = ({
           ))}
         </Stack>
       )}
+
+      <ModalTransition>
+        {pendingComment && (
+          <Modal onClose={handleCloseCommentModal}>
+            <ModalHeader>
+              <ModalTitle>{`Confirm Jira comment on ${pendingComment.targetActionIssueKey}`}</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.150">
+                <Text>{`Target issue: ${pendingComment.targetActionIssueKey} — ${pendingComment.actionSummary}`}</Text>
+                <Text>{`Linked from matched historical incident ${pendingComment.matchedHistoricalIncidentKey} for ${pendingComment.incidentIssueKey}.`}</Text>
+                <SectionMessage appearance="information" title="Exact comment text to post">
+                  <Stack space="space.050">
+                    {pendingComment.exactCommentText.split('\n').map((line, idx) => (
+                      <Text key={`preview-line-${idx}`}>{line}</Text>
+                    ))}
+                  </Stack>
+                </SectionMessage>
+                <Text>
+                  Posts as your Jira user via Jira REST API v3 only after you click Confirm. Adding a comment does not replace direct assignee notifications.
+                </Text>
+                {commentModalError && (
+                  <SectionMessage
+                    appearance={commentModalError.isPermissionDenied ? 'warning' : 'error'}
+                    title={
+                      commentModalError.isPermissionDenied
+                        ? 'Jira comment permission required'
+                        : 'Comment request failed'
+                    }
+                  >
+                    <Text>{commentModalError.message}</Text>
+                  </SectionMessage>
+                )}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                appearance="subtle"
+                isDisabled={commentSubmitting}
+                onClick={handleCloseCommentModal}
+              >
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                isDisabled={
+                  commentSubmitting || Boolean(commentedKeys[pendingComment.targetActionIssueKey])
+                }
+                onClick={() => void handleConfirmPostComment()}
+              >
+                {commentSubmitting ? 'Posting comment...' : 'Confirm and add comment'}
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
     </Stack>
   );
 };

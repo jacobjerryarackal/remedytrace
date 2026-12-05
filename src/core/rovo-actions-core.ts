@@ -3,6 +3,10 @@ import {
   type JiraReadDataSource,
   type LiveIssueAnalysis,
 } from './live-incident-service';
+import {
+  buildEscalationDraft,
+  NOTHING_WRITTEN_STATEMENT,
+} from './escalation-draft';
 
 export type RovoLookupErrorType =
   | 'INVALID_ISSUE_KEY'
@@ -390,6 +394,76 @@ export async function executeSummarizeRemediationEvidence(
       issueKey,
       error,
       operationDescription: 'summarizing remediation evidence',
+      formatError,
+    });
+  }
+}
+
+export async function executeDraftEscalation(
+  payload: unknown,
+  dataSource: JiraReadDataSource,
+  formatError?: (err: unknown) => string,
+  nowIso?: string,
+) {
+  const issueKey = extractIssueKeyInput(payload);
+  const invalid = validateKeyOrFailure(
+    issueKey,
+    'Jira issue key (issueKey) is required to draft an escalation note.',
+  );
+  if (invalid) return invalid;
+
+  try {
+    const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource, nowIso });
+    const resultCategory = classifyRovoResultCategory(analysis);
+    const isSimulatedSampleData = detectSimulatedSampleData(analysis);
+    const draft = buildEscalationDraft(analysis, nowIso);
+
+    if (!draft) {
+      return {
+        ok: true,
+        lookupFailed: false,
+        sourceAction: 'draft_escalation' as const,
+        resultCategory,
+        draftCreated: false,
+        writePerformed: false as const,
+        nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+        isSimulatedSampleData,
+        issueKey: analysis.assessment.issueKey,
+        analysisStatus: analysis.assessment.analysisStatus,
+        evaluatedCandidateCount: analysis.assessment.evaluatedCandidateCount,
+        draft: null,
+        title: null,
+        body: null,
+        message:
+          analysis.assessment.analysisStatus === 'matched'
+            ? `Matched earlier incident(s) for ${analysis.assessment.issueKey} have no unfinished corrective actions requiring escalation.`
+            : analysis.noMatchExplanation ??
+              'No matched earlier incident with unfinished corrective actions was found.',
+      };
+    }
+
+    return {
+      ok: true,
+      lookupFailed: false,
+      sourceAction: 'draft_escalation' as const,
+      resultCategory,
+      draftCreated: true,
+      writePerformed: false as const,
+      nothingWrittenStatement: draft.nothingWrittenStatement,
+      isSimulatedSampleData: draft.isSimulatedSampleData || isSimulatedSampleData,
+      issueKey: analysis.assessment.issueKey,
+      analysisStatus: analysis.assessment.analysisStatus,
+      evaluatedCandidateCount: analysis.assessment.evaluatedCandidateCount,
+      title: draft.title,
+      body: draft.body,
+      draft,
+      message: `Prepared read-only escalation draft for ${analysis.assessment.issueKey} referencing ${draft.earlierIncidentKey}. ${draft.nothingWrittenStatement}`,
+    };
+  } catch (error) {
+    return buildRovoLookupFailure({
+      issueKey,
+      error,
+      operationDescription: 'drafting escalation note',
       formatError,
     });
   }

@@ -1,4 +1,7 @@
 import api, { route } from '@forge/api';
+import type { JiraCommentGateway, JiraExistingComment } from '../core/corrective-action-comment';
+import { buildCommentAdfDocument } from '../core/escalation-draft';
+import { extractAdfPlainText } from '../core/incident-intelligence/jira-adapter';
 import { isBoundedJql } from '../core/jira-search';
 import { parseIssueTypesResponse, type JiraIssueTypeInfo } from '../core/jira-discovery';
 import type {
@@ -283,5 +286,64 @@ export function createAsUserJiraDataSource(
     getIssueTypes,
     searchIssues,
     fetchIssuesByKeys,
+  };
+}
+
+/**
+ * Request-scoped comment gateway using api.asUser() for GET/POST /rest/api/3/issue/{key}/comment.
+ */
+export function createAsUserJiraCommentGateway(
+  requestJiraFn: RequestJiraLike = (url, options) => api.asUser().requestJira(url, options),
+): JiraCommentGateway {
+  async function listComments(issueKey: string): Promise<readonly JiraExistingComment[]> {
+    const normalizedKey = issueKey.trim();
+    const response = await requestJiraFn(
+      route`/rest/api/3/issue/${normalizedKey}/comment?maxResults=100`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error(await readHttpFailure(response, `reading comments on ${normalizedKey}`));
+    }
+
+    const json = (await response.json()) as {
+      comments?: Array<{ id?: unknown; body?: unknown }>;
+    };
+    const items = Array.isArray(json?.comments) ? json.comments : [];
+    return items.map((c, idx) => ({
+      id: typeof c.id === 'string' ? c.id : String(c.id ?? idx),
+      bodyText: extractAdfPlainText(c.body) ?? '',
+    }));
+  }
+
+  async function addComment(issueKey: string, commentText: string): Promise<{ id: string }> {
+    const normalizedKey = issueKey.trim();
+    const response = await requestJiraFn(route`/rest/api/3/issue/${normalizedKey}/comment`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        body: buildCommentAdfDocument(commentText),
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(await readHttpFailure(response, `adding comment to ${normalizedKey}`));
+    }
+
+    const json = (await response.json()) as { id?: unknown };
+    return {
+      id: typeof json?.id === 'string' ? json.id : String(json?.id ?? 'created'),
+    };
+  }
+
+  return {
+    listComments,
+    addComment,
   };
 }

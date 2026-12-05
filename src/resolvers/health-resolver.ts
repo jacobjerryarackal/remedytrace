@@ -17,6 +17,8 @@ import {
   buildGlobalIncidentOverview,
 } from '../core/live-incident-service';
 import type {
+  AddCorrectiveActionCommentPayload,
+  AddCorrectiveActionCommentResponse,
   FoundationStatusResponse,
   GlobalIncidentOverviewResponse,
   IssuePanelContextPayload,
@@ -25,13 +27,16 @@ import type {
   JiraSearchProofResponse,
   LiveIssueAnalysisResponse,
 } from '../core/types';
+import { executeAddCorrectiveActionComment } from '../core/corrective-action-comment';
 import type { WorkspaceMode, WorkspaceResponse } from '../core/workspace-types';
 import {
+  executeDraftEscalation,
   executeFindSimilarIncidents,
   executeGetLinkedCorrectiveActions,
   executeSummarizeRemediationEvidence,
 } from '../actions/incident-actions';
 import {
+  createAsUserJiraCommentGateway,
   createAsUserJiraDataSource,
   formatJiraHttpError,
 } from '../jira/incident-client';
@@ -351,6 +356,9 @@ resolver.define<
       if (actionKey === 'summarize_remediation_evidence') {
         return { data: await executeSummarizeRemediationEvidence({ issueKey }, dataSource) };
       }
+      if (actionKey === 'draft_escalation') {
+        return { data: await executeDraftEscalation({ issueKey }, dataSource) };
+      }
 
       return { error: `Unsupported Rovo action key: ${actionKey}` };
     } catch (error) {
@@ -520,5 +528,48 @@ resolver.define<
     return { error: message };
   }
 });
+
+resolver.define<AddCorrectiveActionCommentPayload, AddCorrectiveActionCommentResponse>(
+  'addCorrectiveActionComment',
+  async ({ payload }): Promise<AddCorrectiveActionCommentResponse> => {
+    try {
+      const incidentIssueKey =
+        typeof payload?.incidentIssueKey === 'string' ? payload.incidentIssueKey.trim() : '';
+      const targetActionIssueKey =
+        typeof payload?.targetActionIssueKey === 'string'
+          ? payload.targetActionIssueKey.trim()
+          : '';
+
+      const outcome = await executeAddCorrectiveActionComment({
+        incidentIssueKey,
+        targetActionIssueKey,
+        dataSource: createAsUserJiraDataSource(),
+        commentGateway: createAsUserJiraCommentGateway(),
+      });
+
+      if (!outcome.ok) {
+        console.warn('addCorrectiveActionComment rejected/failed:', {
+          incidentIssueKey,
+          targetActionIssueKey,
+          errorType: outcome.errorType,
+        });
+        return { error: outcome.error };
+      }
+
+      console.info('addCorrectiveActionComment completed', {
+        incidentIssueKey: outcome.incidentIssueKey,
+        targetActionIssueKey: outcome.targetActionIssueKey,
+        posted: outcome.posted,
+        duplicatePrevented: outcome.duplicatePrevented,
+      });
+
+      return { data: outcome };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('addCorrectiveActionComment unexpected error:', message);
+      return { error: message };
+    }
+  },
+);
 
 export const handler = resolver.getDefinitions();

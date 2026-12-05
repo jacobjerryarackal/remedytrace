@@ -115,5 +115,13 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
       description: 'Combines deterministic match evidence with verified Jira corrective-action status and limitations.',
       requiredInput: 'issueKey',
     },
+    {
+      key: 'draft_escalation',
+      name: 'Draft escalation note',
+      actionVerb: 'GET',
+      readOnly: true,
+      description: 'Prepares a suggested escalation title and body when unfinished linked actions exist, without writing anything to Jira.',
+      requiredInput: 'issueKey',
+    },
   ],
 };

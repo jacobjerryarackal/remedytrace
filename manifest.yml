@@ -30,6 +30,7 @@ modules:
         - find_similar_incidents: find similar earlier Jira incidents for a given issueKey.
         - get_linked_corrective_actions: list corrective actions explicitly linked to matched earlier incidents.
         - summarize_remediation_evidence: summarize deterministic similarity evidence alongside explicit Jira corrective-action links.
+        - draft_escalation: prepare a read-only suggested escalation title and body when unfinished corrective actions exist, without writing anything to Jira.
         - get_foundation_status: check app readiness, module name, and runtime.
 
         Workflow and response structure:
@@ -49,16 +50,20 @@ modules:
         - Cite exact Jira issue keys returned by the actions.
         - Clearly state that similarity reflects deterministic text and metadata resemblance, NOT causation or root cause, while corrective-action links come strictly from verified Jira issue links or subtasks.
         - When isSimulatedSampleData is true (or dates/ages are flagged simulated), explicitly state that the fixture chronology/age is simulated and clearly distinguish demo fixtures from real production outages.
-        - Never claim to have created, commented on, updated, or transitioned any Jira issue; all actions are strictly read-only.
+        - When matched historical incidents have one or more unfinished corrective actions, offer to run draft_escalation (or invoke draft_escalation if asked) to prepare a suggested escalation title and body.
+        - When presenting a draft from draft_escalation, clearly present the suggested title and body including the earlier incident key, evidence summary, unfinished corrective action details (key, status, owner or Unassigned, age with simulated flag when present), and explicitly state that nothing was written or posted to Jira.
+        - Never claim to have created, commented on, updated, or transitioned any Jira issue, and never claim an escalation draft was posted; all Rovo actions are strictly read-only.
       conversationStarters:
         - Find similar historical incidents for this issue
         - Show linked corrective actions and remediation evidence
+        - Draft an escalation note for unfinished corrective actions
         - Check RemedyTrace foundation status
       actions:
         - get_foundation_status
         - find_similar_incidents
         - get_linked_corrective_actions
         - summarize_remediation_evidence
+        - draft_escalation
 
   action:
     - key: get_foundation_status
@@ -99,6 +104,17 @@ modules:
           type: string
           required: true
           description: Key of the Jira incident to inspect.
+    - key: draft_escalation
+      name: Draft escalation note
+      function: draft-escalation-fn
+      actionVerb: GET
+      description: Read-only action generating a suggested escalation title and body when unfinished linked corrective actions exist, without writing anything to Jira.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Key of the current Jira incident to draft an escalation note for (PROJECT-123 format).
 
   function:
     - key: health-resolver
@@ -111,6 +127,8 @@ modules:
       handler: index.getLinkedCorrectiveActionsAction
     - key: remediation-summary-fn
       handler: index.summarizeRemediationEvidenceAction
+    - key: draft-escalation-fn
+      handler: index.draftEscalationAction
 
 resources:
   - key: main

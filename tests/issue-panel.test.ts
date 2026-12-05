@@ -6,6 +6,12 @@ jest.mock('@forge/react', () => ({
   Inline: 'Inline',
   Link: 'Link',
   Lozenge: 'Lozenge',
+  Modal: 'Modal',
+  ModalBody: 'ModalBody',
+  ModalFooter: 'ModalFooter',
+  ModalHeader: 'ModalHeader',
+  ModalTitle: 'ModalTitle',
+  ModalTransition: 'ModalTransition',
   SectionMessage: 'SectionMessage',
   Spinner: 'Spinner',
   Stack: 'Stack',
@@ -27,8 +33,11 @@ import {
   isPermissionDeniedError,
   loadIssueIncidentAnalysis,
   loadIssuePanelData,
+  openAddCommentConfirmation,
   openFullRemedyTraceView,
+  submitConfirmedCorrectiveActionComment,
 } from '../src/frontend/issue-panel-view';
+import type { LiveIssueAnalysis } from '../src/core/live-incident-service';
 import type { IssuePanelContextResponse, LiveIssueAnalysisResponse } from '../src/core/types';
 
 describe('issue panel context and resolver loading', () => {
@@ -275,6 +284,159 @@ describe('issue panel context and resolver loading', () => {
       target: 'module',
       moduleKey: 'remedytrace-global-page',
       path: '/incidents/MOBL-75',
+    });
+  });
+
+  it('requires confirmation modal before invoking comment API, blocks double-clicks, and handles 403 permission denied', async () => {
+    const sampleAnalysis: LiveIssueAnalysis = {
+      assessment: {
+        issueKey: 'MOBL-75',
+        issueUrl: '/browse/MOBL-75',
+        summary: '[DEMO] Orders timing out in checkout during peak surge',
+        issueType: 'Task',
+        status: 'Open',
+        created: '2026-12-05T07:00:00.000Z',
+        simulatedOccurredAt: '2026-12-01T09:00:00.000Z',
+        eligibility: {
+          eligible: true,
+          matchedBy: 'label',
+          issueType: 'Task',
+          matchedLabels: ['incident'],
+          reason: 'label incident',
+          warnings: [],
+        },
+        analysisStatus: 'matched',
+        algorithmVersion: '2.0.0',
+        searchWindowLabel: 'Last 365 days',
+        evaluatedCandidateCount: 5,
+        candidateLimitReached: false,
+        nonCausationNote: 'Similarity reflects shared evidence, not causation.',
+      },
+      matches: [
+        {
+          historicalIssueKey: 'MOBL-10',
+          historicalIssueUrl: '/browse/MOBL-10',
+          summary: '[DEMO] HikariPool-1 starvation',
+          status: 'Done',
+          created: '2026-12-05T07:00:00.000Z',
+          simulatedOccurredAt: '2026-09-12T08:00:00.000Z',
+          score: 0.72,
+          tier: 'Strong',
+          evidence: {
+            signals: [],
+            contributingFields: ['components'],
+            missingDataLimitations: [],
+          },
+          explanation: {
+            headline: 'Strong match',
+            reasons: ['Same component checkout-api', 'Shared technical term HikariPool-1'],
+            limitations: [],
+          },
+          correctiveActions: [
+            {
+              issueKey: 'MOBL-42',
+              issueUrl: '/browse/MOBL-42',
+              summary: '[DEMO] Enforce Postgres idle timeout',
+              status: 'Open',
+              statusCategory: 'To Do',
+              classification: 'Open',
+              classificationBasis: 'explicit-label',
+              isUnfinished: true,
+              isOverdue: true,
+              assignee: null,
+              dueDate: '2026-10-01',
+              created: '2026-12-05T07:00:00.000Z',
+              simulatedOpenedAt: '2026-11-25T00:00:00.000Z',
+              isSimulatedChronology: true,
+              isDueDateSimulated: true,
+              ageDays: 10,
+              relationshipType: 'is blocked by',
+              linkedHistoricalIncidentKey: 'MOBL-10',
+            },
+          ],
+          correctiveActionsMessage: '1 linked action',
+          inaccessibleLinkedKeys: [],
+        },
+      ],
+      noMatchExplanation: null,
+      limitations: [],
+    };
+
+    const { invoke: mockBridgeInvoke } = await import('@forge/bridge');
+    const mockInvoke = jest.fn();
+    (mockBridgeInvoke as jest.Mock).mockReset();
+
+    // Opening confirmation modal prepares exact text & target key WITHOUT invoking Jira
+    const pending = openAddCommentConfirmation({
+      analysis: sampleAnalysis,
+      match: sampleAnalysis.matches[0],
+      action: sampleAnalysis.matches[0].correctiveActions[0],
+      nowIso: '2026-12-05T00:00:00.000Z',
+    });
+
+    expect(pending.targetActionIssueKey).toBe('MOBL-42');
+    expect(pending.incidentIssueKey).toBe('MOBL-75');
+    expect(pending.exactCommentText).toContain('MOBL-75');
+    expect(pending.exactCommentText).toContain('MOBL-10');
+    expect(pending.exactCommentText).toContain('Unassigned');
+    expect(pending.exactCommentText).toContain('10d open (simulated)');
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockBridgeInvoke).not.toHaveBeenCalled();
+
+    // Concurrent double-click on confirm invokes backend only ONCE
+    let resolveDeferred!: (v: unknown) => void;
+    const deferred = new Promise((r) => {
+      resolveDeferred = r;
+    });
+    mockInvoke.mockReturnValueOnce(deferred);
+
+    const inFlight = new Set<string>();
+    const firstSubmit = submitConfirmedCorrectiveActionComment({
+      pending,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    const secondClick = await submitConfirmedCorrectiveActionComment({
+      pending,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+
+    expect(secondClick).toEqual({ status: 'ignored-double-click' });
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('addCorrectiveActionComment', {
+      incidentIssueKey: 'MOBL-75',
+      targetActionIssueKey: 'MOBL-42',
+    });
+
+    resolveDeferred({
+      data: {
+        ok: true,
+        posted: true,
+        duplicatePrevented: false,
+        commentId: 'c-1',
+        incidentIssueKey: 'MOBL-75',
+        targetActionIssueKey: 'MOBL-42',
+        matchedHistoricalIncidentKey: 'MOBL-10',
+        commentText: pending.exactCommentText,
+        message: 'Comment added to MOBL-42 (comment #c-1).',
+      },
+    });
+    const firstOutcome = await firstSubmit;
+    expect(firstOutcome.status).toBe('posted');
+
+    // Permission denied returns clear status without marking posted
+    mockInvoke.mockResolvedValueOnce({
+      error: 'adding comment to MOBL-42 denied by your Jira permissions (HTTP 403).',
+    });
+    const deniedOutcome = await submitConfirmedCorrectiveActionComment({
+      pending,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(deniedOutcome).toEqual({
+      status: 'permission-denied',
+      message: 'adding comment to MOBL-42 denied by your Jira permissions (HTTP 403).',
     });
   });
 });

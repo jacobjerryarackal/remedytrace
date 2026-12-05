@@ -18,6 +18,7 @@ import type {
   SampleLoadStepResult,
 } from '@core/sample-data-loader';
 import {
+  executeDraftEscalation,
   executeFindSimilarIncidents,
   executeGetLinkedCorrectiveActions,
   executeSummarizeRemediationEvidence,
@@ -176,6 +177,9 @@ export async function invokeRovoActionPreview(options: {
   }
   if (options.actionKey === 'summarize_remediation_evidence') {
     return executeSummarizeRemediationEvidence({ issueKey: options.issueKey }, demoSource);
+  }
+  if (options.actionKey === 'draft_escalation') {
+    return executeDraftEscalation({ issueKey: options.issueKey }, demoSource);
   }
 
   return { ok: false, error: `Unknown action key: ${options.actionKey}` };

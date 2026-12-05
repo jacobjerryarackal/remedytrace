@@ -1,4 +1,5 @@
 import {
+  executeDraftEscalation as executeDraftCore,
   executeFindSimilarIncidents as executeFindCore,
   executeGetLinkedCorrectiveActions as executeActionsCore,
   executeSummarizeRemediationEvidence as executeSummaryCore,
@@ -57,6 +58,26 @@ export async function getLinkedCorrectiveActionsAction(
   return result;
 }
 
+export function executeDraftEscalation(
+  payload: unknown,
+  dataSource: JiraReadDataSource,
+) {
+  return executeDraftCore(payload, dataSource, formatJiraHttpError);
+}
+
+export async function draftEscalationAction(payload: unknown = {}, context: unknown = {}) {
+  const issueKey = extractIssueKeyInput(payload);
+  const result = await executeDraftEscalation(payload, createAsUserJiraDataSource());
+  console.info('draftEscalationAction completed', {
+    hasContext: Boolean(context),
+    issueKey: issueKey ?? 'missing',
+    ok: result.ok,
+    analysisStatus: result.analysisStatus,
+    draftCreated: 'draftCreated' in result ? result.draftCreated : false,
+    errorType: 'errorType' in result ? result.errorType : null,
+  });
+  return result;
+}
 export async function summarizeRemediationEvidenceAction(
   payload: unknown = {},
   context: unknown = {},
