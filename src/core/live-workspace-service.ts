@@ -2,6 +2,7 @@ import {
   extractExplicitIssueRelationships,
   resolveLinkedCorrectiveActions,
 } from './corrective-actions';
+import { SAMPLE_DATA_LABEL } from './sample-data-loader';
 import {
   buildBoundedIncidentSearchJql,
   classifyIncidentEligibility,
@@ -32,6 +33,14 @@ import {
   type WorkspaceRemediationRecord,
   type WorkspaceSnapshot,
 } from './workspace-types';
+
+function extractPrimaryService(incident: Incident): string {
+  if (incident.components[0]) {
+    return incident.components[0];
+  }
+  const svcLabel = incident.labels.find((l) => l.trim().toLowerCase().startsWith('svc-') && l.trim().length > 4);
+  return svcLabel ? svcLabel.trim().slice(4).toLowerCase() : 'unassigned-service';
+}
 
 function computeAgeDays(createdIso: string | null, nowMs: number): number | null {
   if (!createdIso) return null;
@@ -109,7 +118,9 @@ export async function buildLiveWorkspaceSnapshot(options: {
       if (other.key === current.key) return false;
       if (Number.isNaN(curMs) || !other.created) return true;
       const otherMs = Date.parse(other.created);
-      return Number.isNaN(otherMs) || otherMs <= curMs;
+      if (Number.isNaN(otherMs)) return true;
+      if (otherMs !== curMs) return otherMs < curMs;
+      return other.key.localeCompare(current.key, undefined, { numeric: true }) < 0;
     });
 
     if (pool.length === 0) {
@@ -199,7 +210,7 @@ export async function buildLiveWorkspaceSnapshot(options: {
         ...action,
         issueUrl: `/browse/${encodeURIComponent(action.issueKey)}`,
         ageDays: computeAgeDays(action.created, nowMs),
-        service: inc.components[0] ?? 'unassigned-service',
+        service: extractPrimaryService(inc),
         linkedHistoricalIncidentSummary: inc.summary,
         laterRecurrenceKeys: laterKeys,
         laterRecurrenceCount: laterKeys.length,
@@ -337,6 +348,10 @@ export async function buildLiveWorkspaceSnapshot(options: {
     ? `Retrieved up to ${LIVE_HISTORY_MAX_TOTAL} eligible incidents in ${windowLabel} (retrieval cap reached; not a site-wide total).`
     : `Retrieved ${workspaceIncidents.length} eligible incident${workspaceIncidents.length === 1 ? '' : 's'} from ${windowLabel} (bounded retrieval limit: ${LIVE_HISTORY_MAX_TOTAL}).`;
 
+  const sampleDataCount = eligibleIncidents.filter((inc) =>
+    inc.labels.some((label) => label.trim().toLowerCase() === SAMPLE_DATA_LABEL),
+  ).length;
+
   return {
     mode: 'live',
     isDemoData: false,
@@ -347,6 +362,7 @@ export async function buildLiveWorkspaceSnapshot(options: {
     limitReached: searchResult.limitReached,
     dataScopeNote,
     algorithmVersion: matchingConfig.algorithmVersion,
+    sampleDataCount,
     summary: {
       eligibleIncidentCount: workspaceIncidents.length,
       incidentsWithMatchesCount,

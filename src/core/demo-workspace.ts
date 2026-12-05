@@ -369,6 +369,7 @@ export function buildDemoWorkspaceSnapshot(
     dataScopeNote:
       'Viewing deterministic offline Demo Mode dataset (remedytrace-synthetic-golden-v1). Switch to Live Jira Mode to inspect real site data.',
     algorithmVersion: DEFAULT_MATCHING_CONFIG.algorithmVersion,
+    sampleDataCount: 0,
     summary: {
       eligibleIncidentCount: workspaceIncidents.length,
       incidentsWithMatchesCount: matchedCount,

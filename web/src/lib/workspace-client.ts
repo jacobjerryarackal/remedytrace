@@ -9,6 +9,11 @@ import {
   type WorkspaceResponse,
   type WorkspaceSnapshot,
 } from '@core/workspace-types';
+import type {
+  JiraProjectOption,
+  LoadSampleIncidentsResult,
+  RemoveSampleDataResult,
+} from '@core/sample-data-loader';
 import {
   executeFindSimilarIncidents,
   executeGetLinkedCorrectiveActions,
@@ -25,6 +30,20 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
     throw new Error('Jira authorization is required for read:jira-work before reading incident data.');
   }
 
+  if (preview === 'sample') {
+    const demo = buildDemoWorkspaceSnapshot();
+    return {
+      ...demo,
+      mode: 'live',
+      isDemoData: false,
+      bannerNotice: null,
+      windowLabel: 'Last 365 days',
+      retrievalLimit: 100,
+      sampleDataCount: demo.incidents.length,
+      dataScopeNote: `Retrieved ${demo.incidents.length} eligible incidents from Last 365 days (bounded retrieval limit: 100).`,
+    };
+  }
+
   return {
     mode: 'live',
     isDemoData: false,
@@ -36,6 +55,7 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
     dataScopeNote:
       'Standalone preview outside Jira iframe. Open RemedyTrace inside Jira to load authenticated live incidents.',
     algorithmVersion: '2.0.0',
+    sampleDataCount: 0,
     summary: {
       eligibleIncidentCount: 0,
       incidentsWithMatchesCount: 0,
@@ -127,4 +147,95 @@ export async function invokeRovoActionPreview(options: {
   }
 
   return { ok: false, error: `Unknown action key: ${options.actionKey}` };
+}
+
+export async function fetchSampleProjects(): Promise<{
+  projects: JiraProjectOption[];
+  existingSampleCount: number;
+}> {
+  if (!isRunningInsideForgeIframe()) {
+    return {
+      projects: [{ id: '10000', key: 'MOBL', name: 'Mobile Engineering', projectTypeKey: 'software' }],
+      existingSampleCount: 0,
+    };
+  }
+
+  const response = await invokeResolverSafe<
+    Record<string, never>,
+    { data?: { projects: JiraProjectOption[]; existingSampleCount: number }; error?: string }
+  >('listSampleProjects', {});
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  return response.data ?? { projects: [], existingSampleCount: 0 };
+}
+
+export async function triggerLoadSampleIncidents(
+  projectKey: string,
+): Promise<LoadSampleIncidentsResult> {
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('sampleError') === '403') {
+      throw new Error(
+        'Loading sample incidents was denied by Jira permissions. Check that your Jira account has Create Issues permissions.',
+      );
+    }
+    return {
+      projectKey,
+      incidentIssueTypeUsed: 'Incident',
+      usedIncidentLabelFallback: false,
+      actionIssueTypeUsed: 'Task',
+      incidentsCreated: 25,
+      incidentsReused: 0,
+      correctiveActionsCreated: 7,
+      correctiveActionsReused: 0,
+      linksCreated: 7,
+      linksReused: 0,
+      transitionsApplied: 3,
+      createdKeys: [],
+      message: `Standalone preview simulated loading 25 incidents into ${projectKey}.`,
+    };
+  }
+
+  const response = await invokeResolverSafe<
+    { projectKey: string },
+    { data?: LoadSampleIncidentsResult; error?: string }
+  >('loadSampleIncidents', { projectKey });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver loadSampleIncidents returned an empty response.');
+  }
+  return response.data;
+}
+
+export async function triggerRemoveSampleData(
+  projectKey?: string,
+): Promise<RemoveSampleDataResult> {
+  if (!isRunningInsideForgeIframe()) {
+    return {
+      deletedCount: 0,
+      deletedKeys: [],
+      skippedNonDemoKeys: [],
+      failedKeys: [],
+      message: 'Standalone preview has no live Jira issues to remove.',
+    };
+  }
+
+  const response = await invokeResolverSafe<
+    { projectKey?: string },
+    { data?: RemoveSampleDataResult; error?: string }
+  >('removeSampleData', projectKey ? { projectKey } : {});
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver removeSampleData returned an empty response.');
+  }
+  return response.data;
 }

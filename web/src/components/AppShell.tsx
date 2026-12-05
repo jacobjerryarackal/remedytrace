@@ -26,6 +26,11 @@ export function AppShell({
   onModeChange,
   onRefresh,
   onResetDemo,
+  onRemoveSample,
+  sampleMutating = false,
+  sampleNotice = null,
+  sampleError = null,
+  onDismissSampleStatus,
   children,
 }: {
   mode: WorkspaceMode;
@@ -34,6 +39,11 @@ export function AppShell({
   onModeChange: (nextMode: WorkspaceMode) => void;
   onRefresh: () => void;
   onResetDemo: () => void;
+  onRemoveSample?: () => void;
+  sampleMutating?: boolean;
+  sampleNotice?: string | null;
+  sampleError?: string | null;
+  onDismissSampleStatus?: () => void;
   children: React.ReactNode;
 }) {
   const location = useLocation();
@@ -109,8 +119,80 @@ export function AppShell({
         </div>
       )}
 
+      {/* Visible Live Sample Data banner whenever remedytrace-demo labeled Jira issues are in use */}
+      {mode === 'live' && snapshot && !snapshot.isDemoData && snapshot.sampleDataCount > 0 && (
+        <div
+          role="status"
+          data-testid="live-sample-data-banner"
+          className="border-b border-accentBorder bg-accentSoft px-4 py-2 text-xs text-ink sm:px-6"
+        >
+          <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="accent" className="font-mono uppercase tracking-wider">
+                SAMPLE DATA
+              </Badge>
+              <span>
+                {snapshot.sampleDataCount} live Jira{' '}
+                {snapshot.sampleDataCount === 1 ? 'issue' : 'issues'} carrying the{' '}
+                <code className="font-mono">remedytrace-demo</code> label{' '}
+                {snapshot.sampleDataCount === 1 ? 'is' : 'are'} in use.
+              </span>
+            </div>
+            {onRemoveSample && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRemoveSample}
+                disabled={sampleMutating || loading}
+              >
+                {sampleMutating ? 'Removing...' : 'Remove sample data'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Content Workspace with Content-Header Controls */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
+        {sampleError && (
+          <div
+            role="alert"
+            data-testid="sample-data-error"
+            className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-md border border-critBorder bg-critBg px-4 py-3 text-xs text-critText"
+          >
+            <div>
+              <strong className="font-semibold">Jira sample data error:</strong> {sampleError}
+            </div>
+            {onDismissSampleStatus && (
+              <button
+                type="button"
+                onClick={onDismissSampleStatus}
+                className="font-medium underline underline-offset-2"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
+        {sampleNotice && !sampleError && (
+          <div
+            role="status"
+            data-testid="sample-data-notice"
+            className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-md border border-okBorder bg-okBg px-4 py-3 text-xs text-okText"
+          >
+            <div>{sampleNotice}</div>
+            {onDismissSampleStatus && (
+              <button
+                type="button"
+                onClick={onDismissSampleStatus}
+                className="font-medium underline underline-offset-2"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
         <div
           data-testid="content-header-controls"
           className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-borderHairline pb-3.5"

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MemoryRouter, Navigate, NavigationType, Route, Router, Routes } from 'react-router-dom';
+import type { JiraProjectOption } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { AppShell } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
@@ -8,7 +9,12 @@ import {
   enableForgeThemeSafe,
   type ForgeHistoryAdapter,
 } from '@/lib/forge-bridge';
-import { fetchWorkspaceSnapshot } from '@/lib/workspace-client';
+import {
+  fetchSampleProjects,
+  fetchWorkspaceSnapshot,
+  triggerLoadSampleIncidents,
+  triggerRemoveSampleData,
+} from '@/lib/workspace-client';
 import { EvaluationLabPage } from '@/pages/EvaluationLabPage';
 import { IncidentDetailPage } from '@/pages/IncidentDetailPage';
 import { IncidentsPage } from '@/pages/IncidentsPage';
@@ -35,6 +41,13 @@ export default function App() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState<number>(0);
+
+  const [projects, setProjects] = useState<JiraProjectOption[]>([]);
+  const [selectedProjectKey, setSelectedProjectKey] = useState<string>('');
+  const [loadingProjects, setLoadingProjects] = useState<boolean>(false);
+  const [sampleMutating, setSampleMutating] = useState<boolean>(false);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
 
   const [forgeNav, setForgeNav] = useState<{
     navigator: ForgeHistoryAdapter;
@@ -94,7 +107,35 @@ export default function App() {
     void loadSnapshot(mode);
   }, [mode, refreshTick, loadSnapshot]);
 
+  useEffect(() => {
+    if (mode !== 'live') return;
+    let active = true;
+    setLoadingProjects(true);
+    void fetchSampleProjects()
+      .then((res) => {
+        if (!active) return;
+        setProjects(res.projects);
+        setSelectedProjectKey((current) => {
+          if (current && res.projects.some((p) => p.key === current)) return current;
+          const mobl = res.projects.find((p) => p.key === 'MOBL');
+          return mobl?.key ?? res.projects[0]?.key ?? '';
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setProjects([]);
+      })
+      .finally(() => {
+        if (active) setLoadingProjects(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, refreshTick]);
+
   const handleModeChange = (nextMode: WorkspaceMode) => {
+    setSampleError(null);
+    setSampleNotice(null);
     setMode(nextMode);
   };
 
@@ -105,6 +146,41 @@ export default function App() {
   const handleResetDemo = () => {
     setMode('demo');
     setRefreshTick((t) => t + 1);
+  };
+
+  const handleLoadSample = async () => {
+    if (!selectedProjectKey) return;
+    setSampleMutating(true);
+    setSampleError(null);
+    setSampleNotice(null);
+    try {
+      const result = await triggerLoadSampleIncidents(selectedProjectKey);
+      setSampleNotice(result.message);
+      await loadSnapshot('live');
+    } catch (err) {
+      setSampleError(
+        err instanceof Error ? err.message : 'Unable to load sample incidents into Jira.',
+      );
+    } finally {
+      setSampleMutating(false);
+    }
+  };
+
+  const handleRemoveSample = async () => {
+    setSampleMutating(true);
+    setSampleError(null);
+    setSampleNotice(null);
+    try {
+      const result = await triggerRemoveSampleData();
+      setSampleNotice(result.message);
+      await loadSnapshot('live');
+    } catch (err) {
+      setSampleError(
+        err instanceof Error ? err.message : 'Unable to remove Jira sample data.',
+      );
+    } finally {
+      setSampleMutating(false);
+    }
   };
 
   const content = loading && !snapshot ? (
@@ -135,7 +211,19 @@ export default function App() {
     <Routes>
       <Route
         path="/"
-        element={<OverviewPage snapshot={snapshot} onModeChange={handleModeChange} />}
+        element={
+          <OverviewPage
+            snapshot={snapshot}
+            onModeChange={handleModeChange}
+            projects={projects}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={setSelectedProjectKey}
+            onLoadSample={handleLoadSample}
+            onRemoveSample={handleRemoveSample}
+            loadingProjects={loadingProjects}
+            sampleMutating={sampleMutating}
+          />
+        }
       />
       <Route path="/incidents" element={<IncidentsPage snapshot={snapshot} />} />
       <Route path="/incidents/:issueKey" element={<IncidentDetailPage snapshot={snapshot} />} />
@@ -145,7 +233,19 @@ export default function App() {
       <Route path="/evaluation" element={<EvaluationLabPage snapshot={snapshot} />} />
       <Route
         path="*"
-        element={<OverviewPage snapshot={snapshot} onModeChange={handleModeChange} />}
+        element={
+          <OverviewPage
+            snapshot={snapshot}
+            onModeChange={handleModeChange}
+            projects={projects}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={setSelectedProjectKey}
+            onLoadSample={handleLoadSample}
+            onRemoveSample={handleRemoveSample}
+            loadingProjects={loadingProjects}
+            sampleMutating={sampleMutating}
+          />
+        }
       />
     </Routes>
   ) : null;
@@ -158,6 +258,14 @@ export default function App() {
       onModeChange={handleModeChange}
       onRefresh={handleRefresh}
       onResetDemo={handleResetDemo}
+      onRemoveSample={handleRemoveSample}
+      sampleMutating={sampleMutating}
+      sampleNotice={sampleNotice}
+      sampleError={sampleError}
+      onDismissSampleStatus={() => {
+        setSampleNotice(null);
+        setSampleError(null);
+      }}
     >
       {content}
     </AppShell>

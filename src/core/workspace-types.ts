@@ -49,6 +49,7 @@ export interface WorkspaceSnapshot {
   limitReached: boolean;
   dataScopeNote: string;
   algorithmVersion: string;
+  sampleDataCount: number;
   summary: {
     eligibleIncidentCount: number;
     incidentsWithMatchesCount: number;

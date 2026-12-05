@@ -100,11 +100,15 @@ async function run() {
     }
     results.assertions.push('Built index.html has 0 inline <script> tags');
 
-    // A) Live Mode empty state check (zero demo leakage + 2 empty actions + no duplicate app header)
+    // A) Live Mode empty state check (zero demo leakage + Project picker + Load sample incidents)
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'Incident intelligence overview' }).waitFor();
     const liveBannerCount = await page.getByTestId('demo-data-banner').count();
     if (liveBannerCount !== 0) throw new Error('DEMO DATA banner must not appear in Live mode');
+    const liveSampleBannerCount = await page.getByTestId('live-sample-data-banner').count();
+    if (liveSampleBannerCount !== 0) {
+      throw new Error('live-sample-data-banner must not appear when sampleDataCount is 0');
+    }
     const liveBody = await page.locator('body').innerText();
     if (liveBody.includes('FIXTURE-01')) {
       throw new Error('Synthetic FIXTURE-01 leaked into Live mode!');
@@ -112,13 +116,24 @@ async function run() {
     if (liveBody.includes('RemedyTrace v2.0.0')) {
       throw new Error('Duplicate RemedyTrace v2.0.0 header should be removed');
     }
-    const disabledSampleBtn = page.getByRole('button', {
-      name: 'Load sample incidents into Jira (coming next)',
-    });
-    if (!(await disabledSampleBtn.isDisabled())) {
-      throw new Error('Load sample incidents into Jira (coming next) must be disabled');
+    await page.getByLabel('Target Jira project').waitFor();
+    const loadBtn = page.getByRole('button', { name: 'Load sample incidents' });
+    if (await loadBtn.isDisabled()) {
+      throw new Error('Load sample incidents button should be enabled when project is selected');
     }
-    results.assertions.push('Live empty state shows Preview demo data + disabled sample loader and no duplicate title');
+    results.assertions.push('Live empty state shows Preview demo data + Project picker + enabled Load sample incidents');
+
+    // A2) Permission error check (?sampleError=403)
+    await page.goto(`${baseUrl}?sampleError=403`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Load sample incidents' }).click();
+    await page.getByTestId('sample-data-error').waitFor();
+    results.assertions.push('Sample data permission error renders accessible error banner');
+
+    // A3) Visible live sample-data banner (?liveState=sample)
+    await page.goto(`${baseUrl}?liveState=sample`, { waitUntil: 'networkidle' });
+    await page.getByTestId('live-sample-data-banner').waitFor();
+    await page.getByRole('button', { name: 'Remove sample data' }).first().waitFor();
+    results.assertions.push('Visible SAMPLE DATA banner + Remove sample data button appear when labeled issues exist');
 
     // B) Live error handling check
     await page.goto(`${baseUrl}?liveState=error`, { waitUntil: 'networkidle' });

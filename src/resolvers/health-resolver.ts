@@ -36,6 +36,15 @@ import {
   formatJiraHttpError,
 } from '../jira/incident-client';
 import { runReadOnlyJiraDiscovery } from '../jira/jira-discovery-client';
+import { createAsUserSampleDataGateway } from '../jira/sample-data-client';
+import {
+  formatSampleDataPermissionError,
+  loadSampleDataIntoJira,
+  removeSampleDataFromJira,
+  type JiraProjectOption,
+  type LoadSampleIncidentsResult,
+  type RemoveSampleDataResult,
+} from '../core/sample-data-loader';
 
 const resolver = new Resolver();
 
@@ -341,6 +350,89 @@ resolver.define<
       return { error: `Unsupported Rovo action key: ${actionKey}` };
     } catch (error) {
       return { error: formatJiraHttpError(error) };
+    }
+  },
+);
+
+resolver.define<
+  Record<string, never>,
+  {
+    data?: {
+      projects: JiraProjectOption[];
+      existingSampleCount: number;
+    };
+    error?: string;
+  }
+>('listSampleProjects', async () => {
+  try {
+    const gateway = createAsUserSampleDataGateway();
+    const projects = await gateway.listProjects();
+    let existingSampleCount = 0;
+    try {
+      const existing = await gateway.findSampleIssues();
+      existingSampleCount = existing.length;
+    } catch {
+      existingSampleCount = 0;
+    }
+    return { data: { projects, existingSampleCount } };
+  } catch (error) {
+    return { error: formatSampleDataPermissionError(error, 'Listing Jira projects') };
+  }
+});
+
+resolver.define<{ projectKey?: string }, { data?: LoadSampleIncidentsResult; error?: string }>(
+  'loadSampleIncidents',
+  async ({ payload, context }) => {
+    try {
+      const projectKey = typeof payload?.projectKey === 'string' ? payload.projectKey : '';
+      const accountId =
+        context && typeof (context as { accountId?: unknown }).accountId === 'string'
+          ? (context as { accountId: string }).accountId
+          : null;
+      const gateway = createAsUserSampleDataGateway();
+      const data = await loadSampleDataIntoJira({
+        projectKey,
+        actorAccountId: accountId,
+        gateway,
+      });
+      console.info('loadSampleIncidents completed', {
+        projectKey: data.projectKey,
+        incidentsCreated: data.incidentsCreated,
+        incidentsReused: data.incidentsReused,
+        correctiveActionsCreated: data.correctiveActionsCreated,
+        linksCreated: data.linksCreated,
+      });
+      return { data };
+    } catch (error) {
+      const message = formatSampleDataPermissionError(error, 'Loading sample incidents');
+      console.error('loadSampleIncidents failed:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<{ projectKey?: string }, { data?: RemoveSampleDataResult; error?: string }>(
+  'removeSampleData',
+  async ({ payload }) => {
+    try {
+      const projectKey =
+        typeof payload?.projectKey === 'string' && payload.projectKey.trim()
+          ? payload.projectKey.trim()
+          : undefined;
+      const gateway = createAsUserSampleDataGateway();
+      const data = await removeSampleDataFromJira({
+        projectKey,
+        gateway,
+      });
+      console.info('removeSampleData completed', {
+        deletedCount: data.deletedCount,
+        skippedNonDemoCount: data.skippedNonDemoKeys.length,
+      });
+      return { data };
+    } catch (error) {
+      const message = formatSampleDataPermissionError(error, 'Removing sample data');
+      console.error('removeSampleData failed:', message);
+      return { error: message };
     }
   },
 );

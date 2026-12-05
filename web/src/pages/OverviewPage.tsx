@@ -1,8 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
+import type { JiraProjectOption } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { selectTopRecurringShowcase } from '@core/workspace-view-helpers';
+import { SampleDataPickerControls } from '@/components/SampleDataControls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,9 +17,23 @@ import {
 export function OverviewPage({
   snapshot,
   onModeChange,
+  projects = [],
+  selectedProjectKey = '',
+  onSelectProject = () => undefined,
+  onLoadSample = () => undefined,
+  onRemoveSample = () => undefined,
+  loadingProjects = false,
+  sampleMutating = false,
 }: {
   snapshot: WorkspaceSnapshot;
   onModeChange: (nextMode: WorkspaceMode) => void;
+  projects?: JiraProjectOption[];
+  selectedProjectKey?: string;
+  onSelectProject?: (key: string) => void;
+  onLoadSample?: () => void;
+  onRemoveSample?: () => void;
+  loadingProjects?: boolean;
+  sampleMutating?: boolean;
 }) {
   const showcase = selectTopRecurringShowcase(
     snapshot.incidents,
@@ -95,22 +111,45 @@ export function OverviewPage({
               {snapshot.emptyStateReason ??
                 'RemedyTrace requires at least two incidents with matching component or symptom evidence in the bounded retrieval window.'}
             </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-3">
-              <Button variant="default" size="sm" onClick={() => onModeChange('demo')}>
-                Preview demo data
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled
-                aria-disabled="true"
-                title="Write capability planned for a future phase"
-              >
-                Load sample incidents into Jira (coming next)
-              </Button>
+            <div className="flex flex-col gap-3 pt-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button variant="default" size="sm" onClick={() => onModeChange('demo')}>
+                  Preview demo data
+                </Button>
+                {!snapshot.isDemoData && snapshot.sampleDataCount > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onRemoveSample}
+                    disabled={sampleMutating}
+                  >
+                    Remove sample data
+                  </Button>
+                )}
+              </div>
+
+              {!snapshot.isDemoData && (
+                <div className="rounded border border-borderHairline bg-canvas px-3.5 py-3">
+                  <p className="mb-2 text-xs font-medium text-ink">
+                    Load deterministic sample incidents into Jira
+                  </p>
+                  <SampleDataPickerControls
+                    projects={projects}
+                    selectedProjectKey={selectedProjectKey}
+                    onSelectProject={onSelectProject}
+                    onLoadSample={onLoadSample}
+                    onRemoveSample={onRemoveSample}
+                    sampleDataCount={snapshot.sampleDataCount}
+                    loadingProjects={loadingProjects}
+                    mutating={sampleMutating}
+                  />
+                </div>
+              )}
             </div>
             <p className="pt-1 text-xs text-inkSubtle">
-              Previewing demo data stays strictly read-only on offline synthetic fixtures.
+              Demo Mode uses offline fixtures. Loading sample incidents creates labeled{' '}
+              <code className="font-mono">remedytrace-demo</code> issues in the selected Jira
+              project idempotently.
             </p>
           </div>
         </section>
@@ -387,6 +426,30 @@ export function OverviewPage({
               </div>
             )}
           </section>
+
+          {!snapshot.isDemoData && (
+            <section
+              aria-label="Jira sample data management"
+              className="flex flex-col gap-2.5 rounded-md border border-borderHairline bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="text-xs text-inkMuted">
+                <strong className="font-semibold text-ink">Jira sample data:</strong>{' '}
+                {snapshot.sampleDataCount > 0
+                  ? `${snapshot.sampleDataCount} labeled remedytrace-demo issues active.`
+                  : 'Create 25 sample incidents and 7 corrective actions in a selected project.'}
+              </div>
+              <SampleDataPickerControls
+                projects={projects}
+                selectedProjectKey={selectedProjectKey}
+                onSelectProject={onSelectProject}
+                onLoadSample={onLoadSample}
+                onRemoveSample={onRemoveSample}
+                sampleDataCount={snapshot.sampleDataCount}
+                loadingProjects={loadingProjects}
+                mutating={sampleMutating}
+              />
+            </section>
+          )}
         </>
       )}
     </div>
