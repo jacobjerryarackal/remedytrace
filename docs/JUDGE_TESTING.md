@@ -57,20 +57,33 @@ Because empty evaluation Jira sites often lack historical incident-action pairs,
    - `2 · Incident batch 2` (13 repeat and edge-case incidents)
    - `3 · Corrective actions` (7 corrective-action tasks)
    - `4 · Explicit Jira issue links` (7 issue links connecting corrective actions to historical origins)
-   - `5 · Completed status transitions` (transitions the 3 completed actions to Done)
+   - `5 · Incident & corrective-action status transitions` (transitions the `15` Resolved sample incidents and `3` completed corrective actions to Done when permitted by the project workflow, while keeping the `10` Open incidents and `4` unfinished corrective actions unresolved; displays warnings if create screens strip optional fields or no Done transition exists)
 6. **Resumable & idempotent:** If a step encounters a transient Jira timeout or rate limit, click **Resume from failed step**; existing `remedytrace-demo` issues and links are reused without creating duplicates.
 
-## 7. Expected Sample Dataset
+## 7. Expected Sample Dataset, Statuses & Simulated Chronology
 
 After all 5 steps complete inside your chosen Jira project, Jira holds:
 
-- **25 incident issues** labeled `remedytrace-demo` and prefixed `[DEMO]` in their Jira summaries (Note: RemedyTrace hides the `[DEMO]` and `[FIXTURE]` prefixes in app UI titles for readability while preserving real Jira issue summaries, keys, and labels).
+- **25 incident issues** labeled `remedytrace-demo` and prefixed `[DEMO]` in their Jira summaries (RemedyTrace strips `[DEMO]` and `[FIXTURE]` prefixes in app UI titles for readability while preserving real Jira summaries, keys, and labels):
+  - **Expected sample incident statuses:** `15` historical/resolved origin and intermediate fixtures are transitioned to a **Done** / Resolved workflow status (when supported by the project workflow), while `10` remain **Open** (including the active recurring incidents so the incident list reflects realistic open vs. resolved history).
   - If your target project exposes an **Incident** issue type, RemedyTrace uses it; otherwise it uses **Task** with the explicit **`incident`** label and indicates **`Incident via label (Task)`** in UI badges.
   - Service components use matching project components when present, or `svc-<service>` labels automatically.
 - **7 corrective-action issues** labeled `corrective-action` and `remedytrace-demo`:
-  - **4 unfinished** corrective actions (including **1 Unassigned** checkout database timeout action and overdue actions).
-  - **3 completed** corrective actions transitioned to a Done-category workflow status.
+  - **4 unfinished** corrective actions (`Open` / unresolved, including **1 Unassigned** checkout database timeout action and overdue actions).
+  - **3 completed** corrective actions transitioned to a **Done**-category workflow status.
 - **7 explicit Jira issue links** linking each corrective action to its corresponding historical origin incident.
+
+### Why Sample Dates Are Labelled `(simulated)` & How Chronology Markers Work
+
+Jira Cloud REST APIs (`POST /rest/api/3/issue` and `POST /rest/api/3/issue/bulk`) do not allow backdating Jira's system `fields.created` timestamp—every sample issue created during loading receives the actual Jira timestamp of that load. Without realistic time spacing, every historical incident would appear to occur on the same day, distorting chronological precedent (`earlier` vs. `later`) and causing every corrective action to appear `0d` old.
+
+To keep sample chronology realistic and 100% transparent:
+- **Bracketed chronology marker in Jira descriptions:** Only issues created with the `remedytrace-demo` label receive an explicit metadata line appended to their description:
+  - Sample incidents: `[remedytrace-demo-chronology occurredAt="<YYYY-MM-DDTHH:MM:SS.sssZ>"]`
+  - Sample corrective actions: `[remedytrace-demo-chronology openedAt="<YYYY-MM-DDTHH:MM:SS.sssZ>" dueAt="<YYYY-MM-DD>"]`
+- **Dynamic 365-day window alignment:** Offsets are computed dynamically relative to load time so all simulated dates stay within RemedyTrace's 365-day Jira retrieval window.
+- **Strict isolation & clean matching:** RemedyTrace strictly parses this marker only when `remedytrace-demo` is present and validates strict ISO-8601 calendar dates/timezones; it strips the marker before deterministic matching and description rendering so matching scores and tokens remain identical to offline evaluation. Real Jira issues without `remedytrace-demo` ignore any bracketed text and always use actual Jira `fields.created`.
+- **Transparent UI & Rovo labelling:** Real Jira `fields.created` values remain unmodified and visible separately (e.g., on Incident Detail and Issue Panel tooltips/metadata), while simulated occurrence dates, simulated corrective-action ages (`Nd open (simulated)` / `Nd old (simulated)`), and simulated due dates are explicitly labelled **`(simulated)`**.
 
 ## 8. Expected Recurrence Results (Synthetic Sample Dataset)
 
@@ -123,7 +136,7 @@ If Ask Rovo is available on your Jira site:
    - *"Check if `<ISSUE-KEY>` resembles any earlier incident and summarize its remediation evidence."*
    - *"What linked corrective actions are unfinished for `<ISSUE-KEY>`?"*
 3. **Read-only Rovo separation:** Registered Rovo actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`) are strictly read-only (`GET`) and completely separate from confirmation-gated sample-data writes.
-4. If you query a deleted or nonexistent issue key, the agent cleanly distinguishes lookup errors (`ISSUE_NOT_FOUND` / `INVALID_ISSUE_KEY`) from valid `no-match` results and never fabricates matches.
+4. For the full scenario matrix (later repeat incident, earliest incident returning `no-earlier-candidates`, missing key `ISSUE_NOT_FOUND`, and invalid key format), see [docs/AGENT_TESTING.md](./AGENT_TESTING.md).
 
 ## 13. What Works Without Rovo
 
