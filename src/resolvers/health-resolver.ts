@@ -383,6 +383,7 @@ resolver.define<
 resolver.define<{ projectKey?: string }, { data?: LoadSampleIncidentsResult; error?: string }>(
   'loadSampleIncidents',
   async ({ payload, context }) => {
+    const startedMs = Date.now();
     try {
       const projectKey = typeof payload?.projectKey === 'string' ? payload.projectKey : '';
       const accountId =
@@ -400,12 +401,18 @@ resolver.define<{ projectKey?: string }, { data?: LoadSampleIncidentsResult; err
         incidentsCreated: data.incidentsCreated,
         incidentsReused: data.incidentsReused,
         correctiveActionsCreated: data.correctiveActionsCreated,
+        correctiveActionsReused: data.correctiveActionsReused,
         linksCreated: data.linksCreated,
+        linksReused: data.linksReused,
+        durationMs: Date.now() - startedMs,
       });
       return { data };
     } catch (error) {
       const message = formatSampleDataPermissionError(error, 'Loading sample incidents');
-      console.error('loadSampleIncidents failed:', message);
+      console.error('loadSampleIncidents failed:', {
+        message,
+        durationMs: Date.now() - startedMs,
+      });
       return { error: message };
     }
   },

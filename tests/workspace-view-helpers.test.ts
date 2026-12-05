@@ -1,5 +1,6 @@
 import { buildDemoWorkspaceSnapshot } from '../src/core/demo-workspace';
 import {
+  cleanDisplayTitle,
   extractSharedEvidenceTerms,
   filterAndSortRemediation,
   selectTopRecurringShowcase,
@@ -92,5 +93,13 @@ describe('Phase 4.1 workspace view helpers', () => {
     for (let i = 1; i < byAge.length; i += 1) {
       expect(byAge[i - 1].ageDays ?? -1).toBeGreaterThanOrEqual(byAge[i].ageDays ?? -1);
     }
+  });
+
+  test('cleanDisplayTitle strips [FIXTURE] and [DEMO] UI prefixes while keeping real text', () => {
+    expect(cleanDisplayTitle('[FIXTURE] Checkout timeout')).toBe('Checkout timeout');
+    expect(cleanDisplayTitle('[DEMO] Enforce Postgres idle timeout')).toBe(
+      'Enforce Postgres idle timeout',
+    );
+    expect(cleanDisplayTitle('Real Jira incident title')).toBe('Real Jira incident title');
   });
 });

@@ -43,6 +43,15 @@ export interface HighlightSegment {
 }
 
 /**
+ * Strips synthetic `[FIXTURE]` / `[DEMO]` display prefixes from UI titles only,
+ * preserving underlying Jira summaries and matcher inputs unchanged.
+ */
+export function cleanDisplayTitle(summary: string): string {
+  const cleaned = summary.replace(/^\s*(?:\[(?:FIXTURE|DEMO)\]\s*)+/i, '').trim();
+  return cleaned.length > 0 ? cleaned : summary.trim();
+}
+
+/**
  * Computes whole-day age between an ISO created timestamp and reference ISO date.
  */
 export function computeAgeDays(createdIso: string | null, referenceIso: string): number | null {

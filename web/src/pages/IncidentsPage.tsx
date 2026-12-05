@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import type { WorkspaceSnapshot } from '@core/workspace-types';
+import { cleanDisplayTitle } from '@core/workspace-view-helpers';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { EmptyStatePanel, TierBadge, formatShortDate } from '@/components/shared';
@@ -133,7 +134,9 @@ export function IncidentsPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                           </Link>
                           <Badge variant="neutral">{inc.status ?? 'Unknown'}</Badge>
                         </div>
-                        <p className="mt-1 max-w-sm font-medium text-ink">{inc.summary}</p>
+                        <p className="mt-1 max-w-sm font-medium text-ink">
+                          {cleanDisplayTitle(inc.summary)}
+                        </p>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-xs text-inkMuted">
                         <span className="font-mono">

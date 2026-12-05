@@ -3,6 +3,10 @@ import { MemoryRouter, Navigate, NavigationType, Route, Router, Routes } from 'r
 import type { JiraProjectOption } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { AppShell } from '@/components/AppShell';
+import {
+  SampleDataConfirmationDialog,
+  type SampleDataPendingConfirmation,
+} from '@/components/SampleDataControls';
 import { Button } from '@/components/ui/button';
 import {
   createForgeHistorySafe,
@@ -48,6 +52,8 @@ export default function App() {
   const [sampleMutating, setSampleMutating] = useState<boolean>(false);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<SampleDataPendingConfirmation | null>(null);
 
   const [forgeNav, setForgeNav] = useState<{
     navigator: ForgeHistoryAdapter;
@@ -148,35 +154,43 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   };
 
-  const handleLoadSample = async () => {
+  const handleRequestLoadSample = () => {
     if (!selectedProjectKey) return;
-    setSampleMutating(true);
-    setSampleError(null);
-    setSampleNotice(null);
-    try {
-      const result = await triggerLoadSampleIncidents(selectedProjectKey);
-      setSampleNotice(result.message);
-      await loadSnapshot('live');
-    } catch (err) {
-      setSampleError(
-        err instanceof Error ? err.message : 'Unable to load sample incidents into Jira.',
-      );
-    } finally {
-      setSampleMutating(false);
-    }
+    const projectObj = projects.find((p) => p.key === selectedProjectKey);
+    setPendingConfirmation({
+      kind: 'load',
+      projectKey: selectedProjectKey,
+      projectName: projectObj?.name ?? null,
+    });
   };
 
-  const handleRemoveSample = async () => {
+  const handleRequestRemoveSample = () => {
+    setPendingConfirmation({
+      kind: 'remove',
+      sampleDataCount: snapshot?.sampleDataCount ?? 0,
+    });
+  };
+
+  const handleConfirmSampleAction = async () => {
+    if (!pendingConfirmation) return;
+    const activeConfirmation = pendingConfirmation;
     setSampleMutating(true);
     setSampleError(null);
     setSampleNotice(null);
     try {
-      const result = await triggerRemoveSampleData();
-      setSampleNotice(result.message);
+      if (activeConfirmation.kind === 'load') {
+        const result = await triggerLoadSampleIncidents(activeConfirmation.projectKey);
+        setSampleNotice(result.message);
+      } else {
+        const result = await triggerRemoveSampleData();
+        setSampleNotice(result.message);
+      }
+      setPendingConfirmation(null);
       await loadSnapshot('live');
     } catch (err) {
+      setPendingConfirmation(null);
       setSampleError(
-        err instanceof Error ? err.message : 'Unable to remove Jira sample data.',
+        err instanceof Error ? err.message : 'Unable to complete Jira sample data operation.',
       );
     } finally {
       setSampleMutating(false);
@@ -218,8 +232,8 @@ export default function App() {
             projects={projects}
             selectedProjectKey={selectedProjectKey}
             onSelectProject={setSelectedProjectKey}
-            onLoadSample={handleLoadSample}
-            onRemoveSample={handleRemoveSample}
+            onLoadSample={handleRequestLoadSample}
+            onRemoveSample={handleRequestRemoveSample}
             loadingProjects={loadingProjects}
             sampleMutating={sampleMutating}
           />
@@ -240,8 +254,8 @@ export default function App() {
             projects={projects}
             selectedProjectKey={selectedProjectKey}
             onSelectProject={setSelectedProjectKey}
-            onLoadSample={handleLoadSample}
-            onRemoveSample={handleRemoveSample}
+            onLoadSample={handleRequestLoadSample}
+            onRemoveSample={handleRequestRemoveSample}
             loadingProjects={loadingProjects}
             sampleMutating={sampleMutating}
           />
@@ -258,7 +272,7 @@ export default function App() {
       onModeChange={handleModeChange}
       onRefresh={handleRefresh}
       onResetDemo={handleResetDemo}
-      onRemoveSample={handleRemoveSample}
+      onRemoveSample={handleRequestRemoveSample}
       sampleMutating={sampleMutating}
       sampleNotice={sampleNotice}
       sampleError={sampleError}
@@ -268,6 +282,12 @@ export default function App() {
       }}
     >
       {content}
+      <SampleDataConfirmationDialog
+        confirmation={pendingConfirmation}
+        mutating={sampleMutating}
+        onConfirm={handleConfirmSampleAction}
+        onCancel={() => setPendingConfirmation(null)}
+      />
     </AppShell>
   );
 

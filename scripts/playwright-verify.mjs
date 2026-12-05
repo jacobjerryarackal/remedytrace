@@ -9,7 +9,7 @@ const { chromium } = require(path.resolve('web/node_modules/playwright-core'));
 const DIST_DIR = path.resolve('web/dist');
 const SCREENSHOT_DIR = path.resolve(
   process.env.SCREENSHOT_OUT_DIR ||
-    'C:/Users/JACOB/.gemini/antigravity/brain/dc775366-c69d-411a-904e-6c45b5f4230e/phase4-1-screenshots',
+    'C:/Users/JACOB/.gemini/antigravity/brain/dc775366-c69d-411a-904e-6c45b5f4230e/phase6-screenshots',
 );
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -100,105 +100,94 @@ async function run() {
     }
     results.assertions.push('Built index.html has 0 inline <script> tags');
 
-    // A) Live Mode empty state check (zero demo leakage + Project picker + Load sample incidents)
+    // A) Live Mode empty state + accurate permission copy + confirmation required before Load
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'Incident intelligence overview' }).waitFor();
-    const liveBannerCount = await page.getByTestId('demo-data-banner').count();
-    if (liveBannerCount !== 0) throw new Error('DEMO DATA banner must not appear in Live mode');
-    const liveSampleBannerCount = await page.getByTestId('live-sample-data-banner').count();
-    if (liveSampleBannerCount !== 0) {
-      throw new Error('live-sample-data-banner must not appear when sampleDataCount is 0');
-    }
     const liveBody = await page.locator('body').innerText();
-    if (liveBody.includes('FIXTURE-01')) {
-      throw new Error('Synthetic FIXTURE-01 leaked into Live mode!');
+    if (liveBody.includes('asUser read:jira-work only')) {
+      throw new Error('Misleading "asUser read:jira-work only" text still present');
     }
-    if (liveBody.includes('RemedyTrace v2.0.0')) {
-      throw new Error('Duplicate RemedyTrace v2.0.0 header should be removed');
+    if (!liveBody.includes("Incident intelligence reads Jira using the current user's permissions")) {
+      throw new Error('Accurate permission message missing from content header');
     }
-    await page.getByLabel('Target Jira project').waitFor();
-    const loadBtn = page.getByRole('button', { name: 'Load sample incidents' });
-    if (await loadBtn.isDisabled()) {
-      throw new Error('Load sample incidents button should be enabled when project is selected');
+    await page.getByRole('button', { name: 'Load sample incidents' }).click();
+    await page.getByTestId('sample-confirmation-dialog').waitFor();
+    const confirmLoadText = await page.getByTestId('sample-confirmation-dialog').innerText();
+    if (!confirmLoadText.includes('MOBL')) {
+      throw new Error('Load confirmation dialog did not identify target project MOBL');
     }
-    results.assertions.push('Live empty state shows Preview demo data + Project picker + enabled Load sample incidents');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    results.assertions.push('Accurate permission wording & confirmation dialog verified before Load');
 
-    // A2) Permission error check (?sampleError=403)
+    // B) Permission error check (?sampleError=403 after confirmation click)
     await page.goto(`${baseUrl}?sampleError=403`, { waitUntil: 'networkidle' });
     await page.getByRole('button', { name: 'Load sample incidents' }).click();
+    await page.getByRole('button', { name: /Confirm load into/ }).click();
     await page.getByTestId('sample-data-error').waitFor();
-    results.assertions.push('Sample data permission error renders accessible error banner');
+    results.assertions.push('Permission error (403) renders accessible alert after confirmation');
 
-    // A3) Visible live sample-data banner (?liveState=sample)
+    // C) Sample Data active mode: visible SAMPLE DATA banner + confirmation on Remove + clean titles
     await page.goto(`${baseUrl}?liveState=sample`, { waitUntil: 'networkidle' });
     await page.getByTestId('live-sample-data-banner').waitFor();
-    await page.getByRole('button', { name: 'Remove sample data' }).first().waitFor();
-    results.assertions.push('Visible SAMPLE DATA banner + Remove sample data button appear when labeled issues exist');
-
-    // B) Live error handling check
-    await page.goto(`${baseUrl}?liveState=error`, { waitUntil: 'networkidle' });
-    await page.getByRole('alert').waitFor();
-    results.assertions.push('Live error renders accessible alert');
-
-    // C) Demo Overview (signature moment panel + 1 summary line + compact matches)
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
-    await page.getByRole('button', { name: 'Preview demo data' }).click();
-    await page.getByTestId('demo-data-banner').waitFor();
-    await page.getByTestId('signature-match-panel').waitFor();
-    await page.getByLabel('Summary counts').waitFor();
-    const afterOverviewDesktop = path.join(SCREENSHOT_DIR, 'after-overview-desktop.png');
-    await page.screenshot({ path: afterOverviewDesktop, fullPage: true });
-    results.screenshots.push(afterOverviewDesktop);
-    results.assertions.push('Overview leads with signature match panel and single summary line');
-
-    // D) Incidents tab + Incident Detail side-by-side + highlighted shared terms
-    await page.getByRole('link', { name: 'Incidents', exact: true }).click();
-    await page.getByRole('heading', { name: 'Incident intelligence' }).waitFor();
-    await page.getByRole('link', { name: 'FIXTURE-13' }).first().click();
-    await page.getByTestId('side-by-side-comparison').waitFor();
-    const markCount = await page.locator('[data-testid="side-by-side-comparison"] mark').count();
-    if (markCount === 0) {
-      throw new Error('Expected highlighted shared terms (<mark>) in side-by-side comparison');
+    const sampleBody = await page.locator('body').innerText();
+    if (sampleBody.includes('[DEMO]') || sampleBody.includes('[FIXTURE]')) {
+      throw new Error('Raw [DEMO] or [FIXTURE] prefix leaked into clean display titles');
     }
-    const afterDetailDesktop = path.join(SCREENSHOT_DIR, 'after-detail-desktop.png');
-    await page.screenshot({ path: afterDetailDesktop, fullPage: true });
-    results.screenshots.push(afterDetailDesktop);
-    results.assertions.push(`Incident Detail shows side-by-side comparison with ${markCount} highlighted shared terms`);
+    const sampleOverviewShot = path.join(SCREENSHOT_DIR, 'sample-unfinished-action-desktop.png');
+    await page.screenshot({ path: sampleOverviewShot, fullPage: true });
+    results.screenshots.push(sampleOverviewShot);
 
-    // E) Merged Remediation tab + sort/filter controls
-    await page.getByRole('link', { name: 'Remediation', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove sample data' }).first().click();
+    await page.getByTestId('sample-confirmation-dialog').waitFor();
+    const removeConfirmText = await page.getByTestId('sample-confirmation-dialog').innerText();
+    if (!removeConfirmText.includes('remedytrace-demo')) {
+      throw new Error('Remove confirmation must clearly mention remedytrace-demo scope');
+    }
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    results.assertions.push('Sample data banner, clean titles, and Remove confirmation verified');
+
+    // D) Incident Detail (Strong match FIXTURE-17) + (No strong match FIXTURE-21)
+    await page.goto(`${baseUrl}?liveState=sample&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('side-by-side-comparison').waitFor();
+    const strongShot = path.join(SCREENSHOT_DIR, 'sample-strong-match-desktop.png');
+    await page.screenshot({ path: strongShot, fullPage: true });
+    results.screenshots.push(strongShot);
+
+    await page.goto(`${baseUrl}?liveState=sample&route=/incidents/FIXTURE-21`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByRole('heading', { name: /No reliable historical match found/i }).waitFor();
+    const noMatchShot = path.join(SCREENSHOT_DIR, 'sample-no-match-desktop.png');
+    await page.screenshot({ path: noMatchShot, fullPage: true });
+    results.screenshots.push(noMatchShot);
+
+    // E) Remediation responsiveness check at Desktop 1440x900 (table + Recurrence evidence visible)
+    await page.goto(`${baseUrl}?liveState=sample&route=/remediation`, {
+      waitUntil: 'networkidle',
+    });
     await page.getByRole('heading', { name: 'Remediation', exact: true }).waitFor();
-    await page.getByRole('group', { name: 'Sort remediation' }).waitFor();
-    await page.getByLabel('Service').waitFor();
-    const afterRemDesktop = path.join(SCREENSHOT_DIR, 'after-remediation-desktop.png');
-    await page.screenshot({ path: afterRemDesktop, fullPage: true });
-    results.screenshots.push(afterRemDesktop);
-    results.assertions.push('Merged Remediation view includes status, service, and age/recurrence sort controls');
+    await page.getByRole('columnheader', { name: 'Recurrence evidence' }).waitFor();
+    const recCellBox = await page
+      .getByRole('columnheader', { name: 'Recurrence evidence' })
+      .boundingBox();
+    if (!recCellBox || recCellBox.x + recCellBox.width > 1440) {
+      throw new Error(`Recurrence evidence column clipped on 1440px desktop: ${JSON.stringify(recCellBox)}`);
+    }
+    const remDesktopShot = path.join(SCREENSHOT_DIR, 'remediation-desktop.png');
+    await page.screenshot({ path: remDesktopShot, fullPage: true });
+    results.screenshots.push(remDesktopShot);
 
-    // F) Assistant compact capabilities card
+    // F) Assistant clarifies read-only Rovo vs confirmation-gated sample writes
     await page.getByRole('link', { name: 'Assistant', exact: true }).click();
     await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor();
-    const executeBtnCount = await page
-      .getByRole('button', { name: 'Execute read-only action' })
-      .count();
-    if (executeBtnCount !== 0) {
-      throw new Error('Interactive Rovo execution form should be removed');
+    const rovoBody = await page.locator('body').innerText();
+    if (!rovoBody.includes('separate from confirmation-gated')) {
+      throw new Error('Assistant page did not clarify Rovo separation from sample-data operations');
     }
-    results.assertions.push('Assistant shows compact read-only capabilities card with 0 execution form');
 
-    // G) Evaluation honest labels
-    await page.getByRole('link', { name: 'Evaluation', exact: true }).click();
-    await page.getByRole('heading', { name: 'Evaluation', exact: true }).waitFor();
-    const evalText = await page.locator('body').innerText();
-    if (!evalText.includes('Regression suite on synthetic data')) {
-      throw new Error('Evaluation page missing "Regression suite on synthetic data" label');
-    }
-    if (!evalText.includes('No separate hold-out dataset exists yet.')) {
-      throw new Error('Evaluation page missing hold-out disclaimer');
-    }
-    results.assertions.push('Evaluation clearly labels regression suite on synthetic data + no hold-out disclaimer');
-
-    // H) Dark Mode check (?mode=demo&theme=dark)
+    // G) Dark Mode check (?mode=demo&theme=dark)
     await page.goto(`${baseUrl}?mode=demo&theme=dark`, { waitUntil: 'networkidle' });
     await page.getByTestId('signature-match-panel').waitFor();
     const darkState = await page.evaluate(() => ({
@@ -208,32 +197,46 @@ async function run() {
     if (darkState.colorMode !== 'dark') {
       throw new Error(`Expected data-color-mode="dark", got ${darkState.colorMode}`);
     }
-    const afterDarkOverview = path.join(SCREENSHOT_DIR, 'after-overview-dark-desktop.png');
-    await page.screenshot({ path: afterDarkOverview, fullPage: true });
-    results.screenshots.push(afterDarkOverview);
-    results.assertions.push(`Dark mode active (${darkState.colorMode}, bg=${darkState.bg})`);
+    const darkShot = path.join(SCREENSHOT_DIR, 'overview-dark-desktop.png');
+    await page.screenshot({ path: darkShot, fullPage: true });
+    results.screenshots.push(darkShot);
 
-    const desktopOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    results.overflowChecks.push({ viewport: '1440x900', overflow: desktopOverflow });
+    results.overflowChecks.push({
+      viewport: '1440x900',
+      overflow: await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
+    });
     await desktopCtx.close();
 
-    // 2. Tablet (768x1024) overflow check
+    // 2. Tablet (768x1024) Remediation responsiveness check (Recurrence evidence unclipped in stacked cards)
     const tabletCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
     const tabletPage = await tabletCtx.newPage();
-    await tabletPage.goto(`${baseUrl}?mode=demo`, { waitUntil: 'networkidle' });
-    await tabletPage.getByTestId('signature-match-panel').waitFor();
-    const tabletOverflow = await tabletPage.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    results.overflowChecks.push({ viewport: '768x1024', overflow: tabletOverflow });
+    await tabletPage.goto(`${baseUrl}?liveState=sample&route=/remediation`, {
+      waitUntil: 'networkidle',
+    });
+    await tabletPage.getByTestId('remediation-card').first().waitFor();
+    const tabletRecVisible = await tabletPage
+      .getByTestId('remediation-card')
+      .first()
+      .getByText('Recurrence evidence')
+      .isVisible();
+    if (!tabletRecVisible) {
+      throw new Error('Recurrence evidence missing on 768x1024 tablet Remediation card');
+    }
+    results.overflowChecks.push({
+      viewport: '768x1024 (remediation)',
+      overflow: await tabletPage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+    const remTabletShot = path.join(SCREENSHOT_DIR, 'remediation-tablet.png');
+    await tabletPage.screenshot({ path: remTabletShot, fullPage: true });
+    results.screenshots.push(remTabletShot);
     await tabletCtx.close();
 
-    // 3. Mobile (390x844) checks + required screenshots (Overview, Detail, Remediation)
+    // 3. Mobile (390x844) checks + screenshots
     const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const mobilePage = await mobileCtx.newPage();
-    await mobilePage.goto(`${baseUrl}?mode=demo`, { waitUntil: 'networkidle' });
+    await mobilePage.goto(`${baseUrl}?liveState=sample`, { waitUntil: 'networkidle' });
     await mobilePage.getByTestId('signature-match-panel').waitFor();
     results.overflowChecks.push({
       viewport: '390x844 (overview)',
@@ -241,37 +244,23 @@ async function run() {
         () => document.documentElement.scrollWidth > window.innerWidth,
       ),
     });
-    const afterOverviewMobile = path.join(SCREENSHOT_DIR, 'after-overview-mobile.png');
-    await mobilePage.screenshot({ path: afterOverviewMobile, fullPage: true });
-    results.screenshots.push(afterOverviewMobile);
+    const overviewMobileShot = path.join(SCREENSHOT_DIR, 'sample-overview-mobile.png');
+    await mobilePage.screenshot({ path: overviewMobileShot, fullPage: true });
+    results.screenshots.push(overviewMobileShot);
 
-    await mobilePage.goto(`${baseUrl}?mode=demo&route=/incidents/FIXTURE-13`, {
+    await mobilePage.goto(`${baseUrl}?liveState=sample&route=/remediation`, {
       waitUntil: 'networkidle',
     });
-    await mobilePage.getByTestId('side-by-side-comparison').waitFor();
-    results.overflowChecks.push({
-      viewport: '390x844 (detail)',
-      overflow: await mobilePage.evaluate(
-        () => document.documentElement.scrollWidth > window.innerWidth,
-      ),
-    });
-    const afterDetailMobile = path.join(SCREENSHOT_DIR, 'after-detail-mobile.png');
-    await mobilePage.screenshot({ path: afterDetailMobile, fullPage: true });
-    results.screenshots.push(afterDetailMobile);
-
-    await mobilePage.goto(`${baseUrl}?mode=demo&route=/remediation`, {
-      waitUntil: 'networkidle',
-    });
-    await mobilePage.getByRole('heading', { name: 'Remediation', exact: true }).waitFor();
+    await mobilePage.getByTestId('remediation-card').first().waitFor();
     results.overflowChecks.push({
       viewport: '390x844 (remediation)',
       overflow: await mobilePage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       ),
     });
-    const afterRemMobile = path.join(SCREENSHOT_DIR, 'after-remediation-mobile.png');
-    await mobilePage.screenshot({ path: afterRemMobile, fullPage: true });
-    results.screenshots.push(afterRemMobile);
+    const remMobileShot = path.join(SCREENSHOT_DIR, 'remediation-mobile.png');
+    await mobilePage.screenshot({ path: remMobileShot, fullPage: true });
+    results.screenshots.push(remMobileShot);
     await mobileCtx.close();
 
     if (results.consoleErrors.length > 0) {

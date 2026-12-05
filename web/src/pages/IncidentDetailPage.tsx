@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { WorkspaceSnapshot } from '@core/workspace-types';
 import {
+  cleanDisplayTitle,
   extractSharedEvidenceTerms,
   splitTextByHighlightTerms,
 } from '@core/workspace-view-helpers';
@@ -108,9 +109,9 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">
             {sharedTerms.length > 0 ? (
-              <HighlightedText text={incident.summary} terms={sharedTerms} />
+              <HighlightedText text={cleanDisplayTitle(incident.summary)} terms={sharedTerms} />
             ) : (
-              incident.summary
+              cleanDisplayTitle(incident.summary)
             )}
           </h1>
         </div>
@@ -242,7 +243,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                 </div>
 
                 <h3 className="mt-3 text-sm font-semibold text-ink">
-                  <HighlightedText text={incident.summary} terms={sharedTerms} />
+                  <HighlightedText text={cleanDisplayTitle(incident.summary)} terms={sharedTerms} />
                 </h3>
                 <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-inkMuted">
                   {incident.description ? (
@@ -299,7 +300,10 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                 </div>
 
                 <h3 className="mt-3 text-sm font-semibold text-ink">
-                  <HighlightedText text={activeMatch.summary} terms={sharedTerms} />
+                  <HighlightedText
+                    text={cleanDisplayTitle(activeMatch.summary)}
+                    terms={sharedTerms}
+                  />
                 </h3>
                 <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-inkMuted">
                   {historicalRecord?.description ? (
@@ -437,7 +441,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                         isOverdue={act.isOverdue}
                       />
                     </div>
-                    <p className="mt-2 font-medium text-ink">{act.summary}</p>
+                    <p className="mt-2 font-medium text-ink">{cleanDisplayTitle(act.summary)}</p>
                     <p className="mt-1.5 text-inkMuted">
                       Owner: {act.assignee ?? 'Unassigned'} · Due: {formatShortDate(act.dueDate)}
                     </p>
@@ -470,7 +474,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                             isSyntheticDemo={incident.isSyntheticDemo}
                           />
                         </td>
-                        <td className="px-3 py-2 text-ink">{act.summary}</td>
+                        <td className="px-3 py-2 text-ink">{cleanDisplayTitle(act.summary)}</td>
                         <td className="whitespace-nowrap px-3 py-2">
                           <ActionStatusBadge
                             classification={act.classification}

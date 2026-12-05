@@ -16,12 +16,18 @@ jest.mock('@forge/react', () => ({
 jest.mock('@forge/bridge', () => ({
   __esModule: true,
   invoke: jest.fn(),
+  router: {
+    navigate: jest.fn(),
+  },
 }));
 
 import {
   extractIssueKey,
+  findUnfinishedWarning,
+  isPermissionDeniedError,
   loadIssueIncidentAnalysis,
   loadIssuePanelData,
+  openFullRemedyTraceView,
 } from '../src/frontend/issue-panel-view';
 import type { IssuePanelContextResponse, LiveIssueAnalysisResponse } from '../src/core/types';
 
@@ -135,5 +141,88 @@ describe('issue panel context and resolver loading', () => {
     expect(mockInvoke).toHaveBeenCalledWith('analyzeIssueIncident', { issueKey: 'ITS-6258' });
     expect(res.state).toBe('success');
     expect(res.analysis?.assessment.issueKey).toBe('ITS-6258');
+  });
+
+  it('classifies permission errors distinctly from generic API errors', async () => {
+    const permInvoke = jest.fn().mockResolvedValue({
+      error: 'Fetching issue MOBL-75 denied by your Jira permissions (HTTP 403).',
+    } satisfies LiveIssueAnalysisResponse);
+
+    const permRes = await loadIssueIncidentAnalysis('MOBL-75', {
+      invokeFn: permInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(permRes.state).toBe('permission-denied');
+    expect(isPermissionDeniedError(permRes.errorMessage!)).toBe(true);
+
+    const apiErrInvoke = jest.fn().mockRejectedValue(new Error('Upstream timeout 504'));
+    const apiRes = await loadIssueIncidentAnalysis('MOBL-75', {
+      invokeFn: apiErrInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(apiRes.state).toBe('error');
+  });
+
+  it('formats unfinished corrective action warning cleanly with owner and days open', () => {
+    const warning = findUnfinishedWarning(
+      [
+        {
+          historicalIssueKey: 'MOBL-10',
+          historicalIssueUrl: '/browse/MOBL-10',
+          summary: '[DEMO] HikariPool-1 starvation',
+          status: 'Resolved',
+          created: '2026-09-12T00:00:00.000Z',
+          score: 0.4964,
+          tier: 'Possible',
+          evidence: {
+            signals: [],
+            contributingFields: ['components'],
+            missingDataLimitations: [],
+          },
+          explanation: {
+            headline: 'Possible match',
+            reasons: ['Same component checkout-api'],
+            limitations: [],
+          },
+          correctiveActions: [
+            {
+              issueKey: 'MOBL-42',
+              issueUrl: '/browse/MOBL-42',
+              summary: '[DEMO] Enforce Postgres idle timeout',
+              status: 'Open',
+              statusCategory: 'To Do',
+              classification: 'Open',
+              classificationBasis: 'explicit-label',
+              isUnfinished: true,
+              isOverdue: true,
+              assignee: null,
+              dueDate: '2026-10-01',
+              created: '2026-11-25T00:00:00.000Z',
+              relationshipType: 'is blocked by',
+              linkedHistoricalIncidentKey: 'MOBL-10',
+            },
+          ],
+          correctiveActionsMessage: '1 linked action',
+          inaccessibleLinkedKeys: [],
+        },
+      ],
+      '2026-12-05T00:00:00.000Z',
+    );
+
+    expect(warning).toContain('MOBL-10');
+    expect(warning).toContain('MOBL-42');
+    expect(warning).toContain('Enforce Postgres idle timeout');
+    expect(warning).not.toContain('[DEMO]');
+    expect(warning).toContain('Unassigned');
+    expect(warning).toContain('10d open');
+    expect(warning).toContain('Overdue');
+  });
+
+  it('navigates to RemedyTrace full view via router module navigation', async () => {
+    const { router } = await import('@forge/bridge');
+    await openFullRemedyTraceView('MOBL-75');
+    expect(router.navigate).toHaveBeenCalledWith({
+      target: 'module',
+      moduleKey: 'remedytrace-global-page',
+      path: '/incidents/MOBL-75',
+    });
   });
 });

@@ -81,7 +81,9 @@ export function AppShell({
           </nav>
 
           <div className="hidden items-center gap-2 text-xs text-inkSubtle md:flex">
-            <Badge variant="neutral">Read-only</Badge>
+            <Badge variant="neutral">
+              {mode === 'demo' ? 'Synthetic demo' : 'Current user'}
+            </Badge>
             {snapshot && (
               <span className="font-mono tabular-nums">
                 {snapshot.windowLabel} · Cap {snapshot.retrievalLimit}
@@ -203,8 +205,8 @@ export function AppShell({
             </span>
             <span className="text-inkSubtle">
               {mode === 'demo'
-                ? 'Offline fixtures only (zero Jira writes)'
-                : 'asUser read:jira-work only'}
+                ? 'Offline synthetic fixtures only (zero Jira writes).'
+                : "Incident intelligence reads Jira using the current user's permissions. Sample-data loading and removal require explicit user confirmation."}
             </span>
             {snapshot && (
               <span className="font-mono text-inkSubtle md:hidden">

@@ -80,7 +80,7 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
   agentKey: 'remedytrace-assistant',
   agentName: 'RemedyTrace Assistant',
   writeOperationsEnabled: false,
-  note: 'All active Rovo actions are strictly read-only (actionVerb: GET). Write scopes and automated issue mutations are disabled.',
+  note: 'Registered Rovo actions are strictly read-only (actionVerb: GET) and separate from confirmation-gated Jira sample-data operations.',
   actions: [
     {
       key: 'get_foundation_status',

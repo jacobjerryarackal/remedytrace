@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import type { WorkspaceSnapshot } from '@core/workspace-types';
 import {
+  cleanDisplayTitle,
   filterAndSortRemediation,
   type RemediationSortKey,
   type RemediationStatusFilter,
@@ -169,11 +170,12 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
         />
       ) : (
         <>
-          {/* Mobile Action Cards */}
-          <div className="space-y-3 md:hidden">
+          {/* Mobile & Tablet Cards (< 1024px) — preserves Recurrence evidence without clipping */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:hidden">
             {filteredAndSorted.map((act) => (
               <div
                 key={`${act.linkedHistoricalIncidentKey}-${act.issueKey}-m`}
+                data-testid="remediation-card"
                 className="rounded-md border border-borderHairline bg-surface p-4 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -187,7 +189,9 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                     isOverdue={act.isOverdue}
                   />
                 </div>
-                <p className="mt-2 text-sm font-medium text-ink">{act.summary}</p>
+                <p className="mt-2 text-sm font-medium text-ink">
+                  {cleanDisplayTitle(act.summary)}
+                </p>
                 <p className="mt-1 font-mono text-inkSubtle">{act.service}</p>
                 <dl className="mt-3 grid grid-cols-2 gap-2 border-t border-borderHairline pt-2.5">
                   <div>
@@ -213,12 +217,23 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-inkSubtle">Recurrence</dt>
-                    <dd>
+                    <dt className="text-inkSubtle">Recurrence evidence</dt>
+                    <dd className="mt-0.5">
                       {act.laterRecurrenceCount > 0 ? (
-                        <span className="font-mono font-medium text-warnText">
-                          {act.laterRecurrenceKeys.join(', ')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={act.isUnfinished ? 'warning' : 'neutral'}>
+                            {act.laterRecurrenceCount} later
+                          </Badge>
+                          {act.laterRecurrenceKeys.map((recKey) => (
+                            <Link
+                              key={recKey}
+                              to={`/incidents/${encodeURIComponent(recKey)}`}
+                              className="font-mono font-medium text-accent hover:underline"
+                            >
+                              {recKey}
+                            </Link>
+                          ))}
+                        </div>
                       ) : (
                         <span className="text-inkSubtle">0 recurrences</span>
                       )}
@@ -229,19 +244,18 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
             ))}
           </div>
 
-          {/* Desktop/Tablet Table */}
-          <div className="hidden overflow-hidden rounded-md border border-borderHairline bg-surface md:block">
-            <div className="overflow-x-auto">
+          {/* Desktop Table (>= 1024px) */}
+          <div className="hidden overflow-hidden rounded-md border border-borderHairline bg-surface lg:block">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-borderHairline bg-surfaceSubtle text-xs font-medium text-inkMuted">
-                  <th className="px-4 py-2.5">Action</th>
-                  <th className="px-4 py-2.5">Summary & Service</th>
-                  <th className="px-4 py-2.5">Jira Status</th>
-                  <th className="px-4 py-2.5">Assignee</th>
-                  <th className="px-4 py-2.5">Age / Due</th>
-                  <th className="px-4 py-2.5">Source incident</th>
-                  <th className="px-4 py-2.5">Recurrence evidence</th>
+                  <th className="px-3.5 py-2.5">Action</th>
+                  <th className="px-3.5 py-2.5">Summary &amp; Service</th>
+                  <th className="px-3.5 py-2.5">Jira Status</th>
+                  <th className="px-3.5 py-2.5">Assignee</th>
+                  <th className="px-3.5 py-2.5">Age / Due</th>
+                  <th className="px-3.5 py-2.5">Source</th>
+                  <th className="px-3.5 py-2.5">Recurrence evidence</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-borderHairline">
@@ -250,31 +264,31 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                     key={`${act.linkedHistoricalIncidentKey}-${act.issueKey}`}
                     className="hover:bg-canvas"
                   >
-                    <td className="whitespace-nowrap px-4 py-3">
+                    <td className="whitespace-nowrap px-3.5 py-3">
                       <JiraExternalLink
                         issueKey={act.issueKey}
                         issueUrl={act.issueUrl}
                         isSyntheticDemo={act.isSyntheticDemo}
                       />
                     </td>
-                    <td className="max-w-md px-4 py-3">
-                      <p className="font-medium text-ink">{act.summary}</p>
+                    <td className="max-w-sm px-3.5 py-3">
+                      <p className="font-medium text-ink">{cleanDisplayTitle(act.summary)}</p>
                       <p className="mt-0.5 font-mono text-xs text-inkSubtle">{act.service}</p>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">
+                    <td className="whitespace-nowrap px-3.5 py-3">
                       <ActionStatusBadge
                         classification={act.classification}
                         isOverdue={act.isOverdue}
                       />
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs text-inkMuted">
+                    <td className="whitespace-nowrap px-3.5 py-3 text-xs text-inkMuted">
                       {act.assignee ?? 'Unassigned'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-inkMuted">
+                    <td className="whitespace-nowrap px-3.5 py-3 font-mono text-xs tabular-nums text-inkMuted">
                       <div>{act.ageDays !== null ? `${act.ageDays}d old` : 'Age N/A'}</div>
                       <div className="text-inkSubtle">Due: {formatShortDate(act.dueDate)}</div>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                    <td className="whitespace-nowrap px-3.5 py-3 text-xs">
                       <Link
                         to={`/incidents/${encodeURIComponent(act.linkedHistoricalIncidentKey)}`}
                         className="font-mono font-medium text-accent hover:underline"
@@ -283,7 +297,7 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
                       </Link>
                       <p className="text-inkSubtle">{act.relationshipType}</p>
                     </td>
-                    <td className="px-4 py-3 text-xs">
+                    <td className="px-3.5 py-3 text-xs">
                       {act.laterRecurrenceCount > 0 ? (
                         <div className="space-y-1">
                           <Badge variant={act.isUnfinished ? 'warning' : 'neutral'}>
@@ -311,7 +325,6 @@ export function RemediationPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
               </tbody>
             </table>
           </div>
-        </div>
         </>
       )}
     </div>

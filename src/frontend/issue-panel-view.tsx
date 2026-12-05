@@ -11,8 +11,8 @@ import {
   Text,
   useProductContext,
 } from '@forge/react';
+import { invoke, router } from '@forge/bridge';
 import { TypedDynamicTable } from './typed-dynamic-table';
-import { invoke } from '@forge/bridge';
 import type { CorrectiveActionStatus } from '../core/corrective-actions';
 import type { LiveIssueAnalysis, LiveMatchedHistoricalIncident } from '../core/live-incident-service';
 import type {
@@ -20,12 +20,18 @@ import type {
   IssuePanelContextResponse,
   LiveIssueAnalysisResponse,
 } from '../core/types';
+import { cleanDisplayTitle, computeAgeDays } from '../core/workspace-view-helpers';
 import { unwrapInvokeResponse } from './bridge-utils';
 
-export type IssuePanelViewState = 'loading' | 'success' | 'missing-context' | 'error';
+export type IssuePanelViewState =
+  | 'loading'
+  | 'success'
+  | 'missing-context'
+  | 'permission-denied'
+  | 'error';
 
 export interface IssuePanelLoadResult {
-  state: Exclude<IssuePanelViewState, 'loading'>;
+  state: Exclude<IssuePanelViewState, 'loading' | 'permission-denied'>;
   issueKey: string | null;
   errorMessage: string | null;
 }
@@ -38,6 +44,14 @@ export interface IssuePanelAnalysisResult {
 
 export interface IssuePanelClients {
   invokeFn?: typeof invoke;
+  navigateToFullViewFn?: (issueKey: string) => Promise<void> | void;
+  nowIso?: string;
+}
+
+export function isPermissionDeniedError(message: string): boolean {
+  return /\b401\b|\b403\b|NEEDS_AUTHENTICATION_ERR|permission|forbidden|unauthorized|not authorized/i.test(
+    message,
+  );
 }
 
 export function extractIssueKey(context: unknown): string | null {
@@ -146,7 +160,7 @@ export async function loadIssueIncidentAnalysis(
 
     if ('error' in response && response.error) {
       return {
-        state: 'error',
+        state: isPermissionDeniedError(response.error) ? 'permission-denied' : 'error',
         analysis: null,
         errorMessage: response.error,
       };
@@ -166,12 +180,30 @@ export async function loadIssueIncidentAnalysis(
       errorMessage: null,
     };
   } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to analyze Jira issue.';
     return {
-      state: 'error',
+      state: isPermissionDeniedError(msg) ? 'permission-denied' : 'error',
       analysis: null,
-      errorMessage: err instanceof Error ? err.message : 'Failed to analyze Jira issue.',
+      errorMessage: msg,
     };
   }
+}
+
+export async function openFullRemedyTraceView(
+  issueKey: string | null,
+  clients: IssuePanelClients = {},
+): Promise<void> {
+  if (clients.navigateToFullViewFn && issueKey) {
+    await clients.navigateToFullViewFn(issueKey);
+    return;
+  }
+
+  const targetPath = issueKey ? `/incidents/${encodeURIComponent(issueKey)}` : '/';
+  await router.navigate({
+    target: 'module',
+    moduleKey: 'remedytrace-global-page',
+    path: targetPath,
+  });
 }
 
 function tierAppearance(tier: 'Strong' | 'Possible'): 'inprogress' | 'moved' {
@@ -195,14 +227,27 @@ function formatDateLabel(iso: string | null): string {
   return new Date(parsed).toISOString().slice(0, 10);
 }
 
-function findUnfinishedWarning(matches: readonly LiveMatchedHistoricalIncident[]): string | null {
+function formatDaysOpenLabel(createdIso: string | null, nowIso: string): string {
+  const days = computeAgeDays(createdIso, nowIso);
+  if (days === null) return 'Age N/A';
+  return `${days}d open`;
+}
+
+export function findUnfinishedWarning(
+  matches: readonly LiveMatchedHistoricalIncident[],
+  nowIso: string,
+): string | null {
   for (const match of matches) {
     const firstUnfinished = match.correctiveActions.find((a) => a.isUnfinished);
     if (firstUnfinished) {
+      const days = computeAgeDays(firstUnfinished.created, nowIso);
+      const ageLabel = days !== null ? `, ${days}d open` : '';
       return (
-        `This resembles ${match.historicalIssueKey} (${match.tier} match). ` +
-        `Linked corrective action ${firstUnfinished.issueKey} is ${firstUnfinished.classification.toLowerCase()}` +
-        `${firstUnfinished.assignee ? ` (assigned to ${firstUnfinished.assignee})` : ' (Unassigned)'}.`
+        `Resembles ${match.historicalIssueKey} (${match.tier} match). ` +
+        `Linked corrective action ${firstUnfinished.issueKey} (${cleanDisplayTitle(firstUnfinished.summary)}) is ` +
+        `${firstUnfinished.classification.toLowerCase()}` +
+        `${firstUnfinished.assignee ? `, assigned to ${firstUnfinished.assignee}` : ', Unassigned'}` +
+        `${ageLabel}${firstUnfinished.isOverdue ? ', Overdue' : ''}.`
       );
     }
   }
@@ -220,9 +265,16 @@ export const IssuePanelPage = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadCounter, setReloadCounter] = useState<number>(0);
 
+  const contextIssueKey = context !== undefined ? extractIssueKey(context) : null;
+  const effectiveNowIso = clients?.nowIso ?? new Date().toISOString();
+
   const triggerReload = useCallback(() => {
     setReloadCounter((count) => count + 1);
   }, []);
+
+  const handleOpenFullView = useCallback(() => {
+    void openFullRemedyTraceView(analysis?.assessment.issueKey ?? contextIssueKey, clients);
+  }, [analysis?.assessment.issueKey, contextIssueKey, clients]);
 
   useEffect(() => {
     if (context === undefined) {
@@ -230,10 +282,10 @@ export const IssuePanelPage = ({
     }
 
     let active = true;
-    const contextIssueKey = extractIssueKey(context);
+    const key = extractIssueKey(context);
     setViewState('loading');
 
-    loadIssueIncidentAnalysis(contextIssueKey, clients).then((result) => {
+    loadIssueIncidentAnalysis(key, clients).then((result) => {
       if (!active) return;
       setAnalysis(result.analysis);
       setErrorMessage(result.errorMessage);
@@ -262,12 +314,37 @@ export const IssuePanelPage = ({
     );
   }
 
+  if (viewState === 'permission-denied') {
+    return (
+      <SectionMessage
+        appearance="warning"
+        title="Jira permission required"
+        actions={
+          <Inline space="space.100">
+            <Button onClick={triggerReload}>Retry</Button>
+            <Button onClick={handleOpenFullView}>Open full view</Button>
+          </Inline>
+        }
+      >
+        <Text>
+          {errorMessage ??
+            'RemedyTrace reads Jira using the current user permissions and could not read this issue.'}
+        </Text>
+      </SectionMessage>
+    );
+  }
+
   if (viewState === 'error' || !analysis) {
     return (
       <SectionMessage
         appearance="error"
         title="Incident analysis failed"
-        actions={<Button onClick={triggerReload}>Retry</Button>}
+        actions={
+          <Inline space="space.100">
+            <Button onClick={triggerReload}>Retry</Button>
+            <Button onClick={handleOpenFullView}>Open full view</Button>
+          </Inline>
+        }
       >
         <Text>{errorMessage ?? 'Unable to load incident analysis from Jira.'}</Text>
       </SectionMessage>
@@ -275,7 +352,7 @@ export const IssuePanelPage = ({
   }
 
   const { assessment, matches, noMatchExplanation, limitations } = analysis;
-  const unfinishedWarning = findUnfinishedWarning(matches);
+  const unfinishedWarning = findUnfinishedWarning(matches, effectiveNowIso);
 
   return (
     <Stack space="space.200">
@@ -285,9 +362,14 @@ export const IssuePanelPage = ({
         </SectionMessage>
       )}
 
-      {/* A. Incident assessment */}
+      {/* Navigation + Incident Assessment Summary */}
       <Stack space="space.100">
-        <Heading size="small">Incident assessment</Heading>
+        <Inline space="space.100" alignBlock="center" spread="space-between">
+          <Heading size="small">Incident intelligence</Heading>
+          <Button appearance="subtle" onClick={handleOpenFullView}>
+            Open full view
+          </Button>
+        </Inline>
         <Inline space="space.100" alignBlock="center">
           <Text>
             <Link href={assessment.issueUrl} openNewTab>
@@ -295,23 +377,25 @@ export const IssuePanelPage = ({
             </Link>
           </Text>
           <Lozenge appearance={assessment.eligibility.eligible ? 'inprogress' : 'default'}>
-            {assessment.eligibility.eligible ? 'Eligible incident' : 'Not classified as incident'}
+            {assessment.eligibility.eligible ? 'Eligible incident' : 'Not an incident'}
           </Lozenge>
           {assessment.status && <Lozenge appearance="default">{assessment.status}</Lozenge>}
         </Inline>
-        <Text>{assessment.eligibility.reason}</Text>
+        <Text>{cleanDisplayTitle(assessment.summary)}</Text>
         <Text>
-          {`Engine v${assessment.algorithmVersion} | Window: ${assessment.searchWindowLabel} | Candidates evaluated: ${assessment.evaluatedCandidateCount}${
+          {`Compared ${assessment.evaluatedCandidateCount} historical incident${
+            assessment.evaluatedCandidateCount === 1 ? '' : 's'
+          } (${assessment.searchWindowLabel})${
             assessment.candidateLimitReached ? ' (retrieval cap reached)' : ''
           }`}
         </Text>
         <Text>{assessment.nonCausationNote}</Text>
       </Stack>
 
-      {/* B & C & D: Ranked historical matches, forgotten remediation, and evidence */}
+      {/* A & B & C: Historical matches, weighted evidence, and corrective actions */}
       {matches.length > 0 ? (
         <Stack space="space.200">
-          <Heading size="small">Similar historical incidents</Heading>
+          <Heading size="small">Matched historical incidents</Heading>
           {matches.map((match) => (
             <Stack key={match.historicalIssueKey} space="space.100">
               <Inline space="space.100" alignBlock="center">
@@ -322,26 +406,31 @@ export const IssuePanelPage = ({
                 </Text>
                 <Lozenge appearance={tierAppearance(match.tier)}>{match.tier}</Lozenge>
                 {match.status && <Lozenge appearance="default">{match.status}</Lozenge>}
-                <Text>{`Score ${match.score.toFixed(2)} | Created: ${formatDateLabel(match.created)}`}</Text>
+                <Text>{`Score ${match.score.toFixed(4)} | Created: ${formatDateLabel(match.created)}`}</Text>
+                <Link href={match.historicalIssueUrl} openNewTab>
+                  Open issue
+                </Link>
               </Inline>
 
-              <Text>{match.summary}</Text>
+              <Text>{cleanDisplayTitle(match.summary)}</Text>
 
-              {/* D. Evidence and limitations */}
+              {/* B. Evidence explanation + per-signal weights & contributions */}
               <Stack space="space.050">
-                <Text>
-                  {`Evidence (${match.evidence.contributingFields.join(', ') || 'none'}): ${match.explanation.reasons.join(
-                    '; ',
-                  )}`}
-                </Text>
+                <Heading size="xsmall">Why it matched</Heading>
+                <Text>{match.explanation.reasons.join('; ')}</Text>
+                {match.evidence.signals.map((sig, idx) => (
+                  <Text key={`${match.historicalIssueKey}-sig-${idx}`}>
+                    {`${sig.label}: ${sig.detail} (+${sig.weightedContribution.toFixed(4)}, weight ${sig.weight.toFixed(2)})`}
+                  </Text>
+                ))}
                 {match.explanation.limitations.length > 0 && (
                   <Text>{`Missing-data warnings: ${match.explanation.limitations.join(' ')}`}</Text>
                 )}
               </Stack>
 
-              {/* C. Forgotten remediation */}
+              {/* C. Corrective actions */}
               <Stack space="space.050">
-                <Heading size="xsmall">Forgotten remediation</Heading>
+                <Heading size="xsmall">Linked corrective actions</Heading>
                 {match.correctiveActions.length === 0 ? (
                   <Text>{match.correctiveActionsMessage}</Text>
                 ) : (
@@ -353,13 +442,12 @@ export const IssuePanelPage = ({
                         { key: 'summary', content: 'Summary' },
                         { key: 'status', content: 'Status' },
                         { key: 'assignee', content: 'Assignee' },
-                        { key: 'due', content: 'Due / Created' },
-                        { key: 'rel', content: 'Relationship' },
+                        { key: 'age', content: 'Days open / Due' },
                       ],
                     }}
                     rows={match.correctiveActions.map((action) => ({
                       key: `${match.historicalIssueKey}-${action.issueKey}`,
-                      isHighlighted: false,
+                      isHighlighted: action.isUnfinished,
                       cells: [
                         {
                           key: 'key',
@@ -373,7 +461,7 @@ export const IssuePanelPage = ({
                         },
                         {
                           key: 'summary',
-                          content: <Text>{action.summary}</Text>,
+                          content: <Text>{cleanDisplayTitle(action.summary)}</Text>,
                         },
                         {
                           key: 'status',
@@ -400,20 +488,12 @@ export const IssuePanelPage = ({
                           content: <Text>{action.assignee ?? 'Unassigned'}</Text>,
                         },
                         {
-                          key: 'due',
+                          key: 'age',
                           content: (
                             <Text>
-                              {`Due: ${formatDateLabel(action.dueDate)} | Created: ${formatDateLabel(
-                                action.created,
+                              {`${formatDaysOpenLabel(action.created, effectiveNowIso)} | Due: ${formatDateLabel(
+                                action.dueDate,
                               )}`}
-                            </Text>
-                          ),
-                        },
-                        {
-                          key: 'rel',
-                          content: (
-                            <Text>
-                              {`${action.relationshipType} -> ${action.linkedHistoricalIncidentKey}`}
                             </Text>
                           ),
                         },
@@ -433,18 +513,25 @@ export const IssuePanelPage = ({
           ))}
         </Stack>
       ) : (
-        /* E. No-match or ineligible state */
+        /* E. No-match or non-incident state */
         <SectionMessage
           appearance="information"
           title={
             assessment.analysisStatus === 'not-eligible'
               ? 'Not classified as an incident'
-              : 'No reliable historical match found'
+              : 'No strong match found'
           }
+          actions={<Button onClick={handleOpenFullView}>Open full view</Button>}
         >
           <Text>
-            {noMatchExplanation ??
-              'No eligible historical incident matched above confidence thresholds.'}
+            {assessment.analysisStatus === 'not-eligible'
+              ? assessment.eligibility.reason
+              : `Compared ${assessment.evaluatedCandidateCount} eligible historical incident${
+                  assessment.evaluatedCandidateCount === 1 ? '' : 's'
+                } in ${assessment.searchWindowLabel}. ${
+                  noMatchExplanation ??
+                  'None exceeded historical similarity confidence thresholds.'
+                }`}
           </Text>
         </SectionMessage>
       )}

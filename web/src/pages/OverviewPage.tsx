@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import type { JiraProjectOption } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
-import { selectTopRecurringShowcase } from '@core/workspace-view-helpers';
+import {
+  cleanDisplayTitle,
+  selectTopRecurringShowcase,
+} from '@core/workspace-view-helpers';
 import { SampleDataPickerControls } from '@/components/SampleDataControls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -203,7 +206,7 @@ export function OverviewPage({
                       to={`/incidents/${encodeURIComponent(showcase.incident.key)}`}
                       className="hover:text-accent hover:underline"
                     >
-                      {showcase.incident.summary}
+                      {cleanDisplayTitle(showcase.incident.summary)}
                     </Link>
                   </p>
                 </div>
@@ -241,7 +244,7 @@ export function OverviewPage({
                       to={`/incidents/${encodeURIComponent(showcase.topMatch.historicalIssueKey)}`}
                       className="hover:text-accent hover:underline"
                     >
-                      {showcase.topMatch.summary}
+                      {cleanDisplayTitle(showcase.topMatch.summary)}
                     </Link>
                   </p>
                 </div>
@@ -287,7 +290,7 @@ export function OverviewPage({
                         />
                       </div>
                       <p className="mt-2 text-sm font-medium leading-snug text-ink">
-                        {showcase.primaryAction.summary}
+                        {cleanDisplayTitle(showcase.primaryAction.summary)}
                       </p>
                     </div>
                     <dl className="mt-3 grid grid-cols-2 gap-2 border-t border-borderHairline/70 pt-2.5 text-xs">
@@ -405,7 +408,9 @@ export function OverviewPage({
                             </Link>
                           </span>
                         </div>
-                        <p className="truncate text-sm text-ink">{item.summary}</p>
+                        <p className="truncate text-sm text-ink">
+                          {cleanDisplayTitle(item.summary)}
+                        </p>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">

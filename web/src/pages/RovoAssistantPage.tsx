@@ -28,15 +28,17 @@ export function RovoAssistantPage({ snapshot }: { snapshot: WorkspaceSnapshot })
             </h2>
           </div>
           <div className="flex items-center gap-2">
-            <Badge variant="success">Read-only (GET)</Badge>
+            <Badge variant="success">Rovo actions: Read-only (GET)</Badge>
             <Badge variant="neutral">
-              <Lock className="h-3 w-3" aria-hidden="true" />0 write actions
+              <Lock className="h-3 w-3" aria-hidden="true" />0 Rovo write actions
             </Badge>
           </div>
         </div>
 
         <div className="border-b border-borderHairline px-5 py-3.5 text-sm text-inkMuted">
-          {snapshot.rovoCapabilities.note}
+          {snapshot.rovoCapabilities.note} Incident intelligence reads Jira using the current
+          user&apos;s permissions; sample-data loading and removal are triggered separately from the
+          workspace controls with explicit user confirmation.
         </div>
 
         <div className="divide-y divide-borderHairline">
