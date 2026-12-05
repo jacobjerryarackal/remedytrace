@@ -108,9 +108,27 @@ Across the 25 synthetic sample incidents:
    - An unfinished corrective action warning banner when a matched historical incident still has an open/unfinished action.
    - **Matched historical incidents:** Tier lozenge (`Strong` / `Possible`), exact similarity score, Jira status, clean earlier summary, and a direct clickable Jira link to the earlier issue.
    - **Why it matched:** Plain-English match explanation plus each individual evidence signal with its exact weight and contribution, alongside the clear note distinguishing similarity from causation.
-   - **Linked corrective actions:** Action key link, summary, status lozenge, **Assignee** (or **Unassigned**), **Days open**, and due date.
+   - **Linked corrective actions:** Action key link, summary, status lozenge, **Assignee** (or **Unassigned**), **Days open**, due date, and an **Add comment** follow-up button beside each **unfinished** corrective action (`Completed` actions show `-`).
    - **Open full view:** Navigates straight to that incident inside RemedyTrace's full-page experience.
 4. Opening an edge-case issue (such as *"Service degraded"*) displays **No strong match found** alongside the exact number of historical candidates compared; opening an ordinary non-incident Task without an `incident` label displays **Not an incident**.
+
+### Confirm-First Escalation Comment ("Add comment")
+
+Next to each **unfinished** corrective action inside the **RemedyTrace** Jira Issue Panel (`jira:issuePanel`):
+
+1. **Confirmation required before any Jira write:** Clicking **Add comment** opens a confirmation modal displaying the target corrective-action key, its summary/matched incident context, and the **exact multi-line comment text** that will be posted. Clicking **Cancel** closes the modal without touching Jira.
+2. **Adding a comment vs. notifying/mentioning an owner:** Confirming invokes `POST /rest/api/3/issue/{key}/comment` via `api.asUser()` using plain-text Atlassian Document Format (`ADF`) paragraphs. In Jira Cloud, plain-text comments add an issue comment and do not send `@mention` notifications (which require an ADF `mention` node with a valid user `accountId` and user notification settings, and cannot target `Unassigned` actions). RemedyTrace therefore labels this action **Add comment** rather than "Notify".
+3. **Server-side validation guard:** Before reading or posting comments, the backend re-runs `analyzeLiveJiraIssue` under the current user's Jira permissions and **rejects** any target key that is not an **unfinished** corrective action linked to a matched historical incident of the currently displayed incident (including the current incident itself, unrelated issues, or already-completed actions).
+4. **Duplicate prevention & double-click protection:**
+   - The panel ignores concurrent double-clicks while submitting and disables the **Add comment** button as **Comment added** once posted.
+   - Before calling `POST`, the backend fetches `GET /rest/api/3/issue/{key}/comment`, compares normalized text against existing comments, and skips `POST` (`duplicatePrevented: true`) if an identical RemedyTrace comment already exists.
+5. **Permission-denied handling:** If the signed-in user lacks Jira *Add Comments* or project permissions (HTTP 401/403), Jira's error is shown cleanly inside the modal without falsely marking the action as commented.
+
+#### Live Panel Verification Steps
+1. Open a later recurring Jira incident whose matched historical incident has an **unfinished** corrective action (Discover `<INCIDENT_KEY>` and `<UNFINISHED_ACTION_KEY>` from the panel or **Incidents** table).
+2. Click **Add comment** next to `<UNFINISHED_ACTION_KEY>`, verify the target key and exact preview text in the modal, then click **Cancel** and verify no comment was added in `<UNFINISHED_ACTION_KEY>`'s **Activity → Comments** section.
+3. Click **Add comment** again, click **Confirm and add comment**, verify the confirmation notice and disabled **Comment added** button, then open `<UNFINISHED_ACTION_KEY>` in Jira and verify the comment appears under **Activity → Comments**.
+4. Reload the incident page and click **Add comment** on `<UNFINISHED_ACTION_KEY>` again; confirm the backend detects the identical existing comment and skips creating a duplicate (`0` second comment created).
 
 ## 10. Inspecting Historical Matches & Matching Evidence (Full View)
 
@@ -135,8 +153,9 @@ If Ask Rovo is available on your Jira site:
 2. Ask factual questions referencing a real Jira issue key on your site (visible in the Jira issue URL or RemedyTrace **Incidents** table), such as:
    - *"Check if `<ISSUE-KEY>` resembles any earlier incident and summarize its remediation evidence."*
    - *"What linked corrective actions are unfinished for `<ISSUE-KEY>`?"*
-3. **Read-only Rovo separation:** Registered Rovo actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`) are strictly read-only (`GET`) and completely separate from confirmation-gated sample-data writes.
-4. For the full scenario matrix (later repeat incident, earliest incident returning `no-earlier-candidates`, missing key `ISSUE_NOT_FOUND`, and invalid key format), see [docs/AGENT_TESTING.md](./AGENT_TESTING.md).
+   - *"Draft an escalation note for unfinished corrective actions on `<ISSUE-KEY>`."*
+3. **Read-only Rovo separation (`draft_escalation` included):** Registered Rovo actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`) are strictly read-only (`actionVerb: GET`). `draft_escalation` returns a suggested escalation title and body (earlier incident key, evidence summary, unfinished action key/status/owner/`Unassigned`/age with `(simulated)` noted when applicable) plus an explicit statement that nothing was written to Jira. It never posts comments or edits Jira issues.
+4. For the full scenario matrix (including `draft_escalation`, earliest-incident `no-earlier-candidates`, missing key `ISSUE_NOT_FOUND`, and invalid key format), see [docs/AGENT_TESTING.md](./AGENT_TESTING.md).
 
 ## 13. What Works Without Rovo
 
@@ -156,6 +175,7 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 ## 15. Permissions & Data Handling
 
 - All Jira reads and writes run via `api.asUser()` using the active user's Jira permissions (`read:jira-work` and `write:jira-work`).
+- **Read-only Rovo separation & confirm-first comments:** All Rovo actions only read Jira via `api.asUser()`. Adding a corrective-action comment from the Jira Issue Panel requires explicit modal confirmation and re-validates on the server that the target is an unfinished corrective action linked to the displayed incident before posting. Loading or removing `remedytrace-demo` sample records requires explicit user confirmation dialogs, and deletion verifies the `remedytrace-demo` label on every candidate before deleting.
 - **No external API egress:** `manifest.yml` declares zero external network permissions (`permissions.external` is absent); Jira incident data never leaves Atlassian Forge / Jira Cloud.
 - **No separate database copy:** RemedyTrace reads live Jira issues directly without replicating Jira data into Forge Storage/KVS or external databases.
 
@@ -170,6 +190,8 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 
 | Symptom | Likely Cause | Resolution |
 |---|---|---|
+| **Permission denied (HTTP 401/403)** when posting a corrective-action comment | Current Jira user lacks *Add Comments* or project access on the target corrective action | The Issue Panel confirmation modal displays a Jira permission warning without marking the action commented; grant *Add Comments* permission or ask a project member to post the follow-up. |
+| **Duplicate comment skipped** on corrective action | An identical RemedyTrace escalation comment already exists on the corrective action | Expected safeguard: RemedyTrace checks `GET /rest/api/3/issue/{key}/comment` and prevents duplicate identical comments while disabling **Add comment** to **Comment added**. |
 | **Permission denied (HTTP 401/403)** when loading/removing sample data | Current Jira user lacks *Create Issues*, *Link Issues*, *Transition Issues*, or *Delete Issues* permission in the selected project | Choose a project where you hold write permissions or ask a project administrator to grant permissions; use **Demo Mode** to inspect safely without writes. |
 | **Step paused / HTTP 429 rate limit** during sample load | Jira Cloud API throttling or transient timeout | Click **Resume from failed step**; completed batches and links are skipped idempotently with zero duplicates. |
 | **Issue shows `No strong match`** | Sparse description, missing component/service, or < 2 eligible incidents in Jira | Check the **Evaluated candidates** count shown on the panel/detail view, or load the sample dataset for cross-incident testing. |

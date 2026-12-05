@@ -4,7 +4,8 @@ This guide explains how to test **RemedyTrace Assistant** (Rovo agent) and verif
 
 ## Important Distinctions
 
-- **RemedyTrace Rovo Actions Are Strictly Read-Only (`actionVerb: GET`)**: The Rovo agent inspects Jira through `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, and `get_foundation_status`. It never creates, edits, transitions, or comments on Jira issues.
+- **RemedyTrace Rovo Actions Are Strictly Read-Only (`actionVerb: GET`)**: The Rovo agent inspects Jira through `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`, and `get_foundation_status`. It never creates, edits, transitions, or comments on Jira issues.
+- **Draft Escalation vs. Posting Comments ("Add comment")**: `draft_escalation(issueKey)` prepares a read-only escalation `title` and `body` for review and always states that nothing was written to Jira. Posting a real Jira comment is only available through the Issue Panel's **Add comment** button, which opens a confirmation modal before calling `POST /rest/api/3/issue/{key}/comment` as the current user (`api.asUser()`), validates on the server that the target is a linked unfinished corrective action, checks existing comments to prevent duplicates, and does **not** trigger `@mention` user notifications (so it is explicitly labelled **Add comment**, not "Notify").
 - **Simulated Sample Chronology vs. Real Jira Creation Dates**: Sample fixtures carrying the `remedytrace-demo` label include explicit simulated chronology markers (`occurredAt`, `openedAt`, `dueAt`) dynamically placed inside the 365-day search window so chronological precedent and corrective-action age reflect realistic incident history even when all sample issues are loaded on the same day. Real Jira `fields.created` timestamps remain intact, and UI/Rovo responses mark sample dates and ages as `(simulated)`. Unlabeled real Jira issues never use simulated chronology.
 - **Expected vs. Verified Behavior**: Automated offline tests verify all Rovo action executors (`src/core/rovo-actions-core.ts`), live workspace/panel adapters, and prompt constraints in `manifest.yml`. Live Rovo conversation phrasing also depends on Atlassian's Rovo runtime executing the deployed agent instructions.
 
@@ -37,7 +38,23 @@ Do not assume static issue keys across environments. Before running interactive 
   - Opens with a concise 1–2 sentence summary citing the exact returned Jira keys.
   - States why the incidents matched (components/service labels, tokens) and clarifies that similarity is resemblance, not causation.
   - Identifies corrective-action links via Jira issue links/subtasks and marks sample dates/ages as simulated demo fixtures rather than real production outages.
+  - Offers to generate an escalation draft via `draft_escalation` when unfinished corrective actions exist.
   - Contains clean Markdown only (no raw HTML tags such as `<details>` or `<summary>`).
+
+---
+
+### Scenario A2 — Read-Only Escalation Draft (`draft_escalation`)
+
+- **Target issue**: Key of a later `[DEMO]` or live recurring incident whose matched earlier incident still has an unfinished corrective action.
+- **Suggested prompt**:
+  > `Draft an escalation note for <LATER_SAMPLE_INCIDENT_KEY> using RemedyTrace without modifying Jira.`
+- **Expected RemedyTrace action output**:
+  - `ok: true`, `lookupFailed: false`, `sourceAction: "draft_escalation"`, `draftCreated: true`, `writePerformed: false`
+  - Returns suggested `title` and `body` containing the earlier historical incident key, similarity evidence summary, each unfinished action's key, workflow status, owner (`Unassigned` when absent), age (with `(simulated)` when `isSimulatedSampleData` is true), and `nothingWrittenStatement` confirming nothing was written to Jira.
+- **Expected Rovo response behavior**:
+  - Presents the suggested escalation title and body cleanly in Markdown.
+  - Explicitly confirms that **nothing was written or posted to Jira**.
+  - Does not claim a comment or notification was sent; if an earlier incident has no unfinished actions (`draftCreated: false`), explains honestly why no draft is needed.
 
 ---
 
@@ -86,6 +103,6 @@ Do not assume static issue keys across environments. Before running interactive 
 
 | Check Layer | Status | What It Verifies |
 |---|---|---|
-| Jest unit/integration tests (`tests/sample-chronology.test.ts`, `tests/rovo-lookup.test.ts`, `tests/sample-data-loader.test.ts`) | Verified automatically in CI/local suite | Chronology marker parsing, 365-day dynamic shift, chronological precedent ordering (`no-earlier-candidates`), Rovo action payloads (`resultCategory`, `isSimulatedSampleData`, simulated age), 404/403/429/invalid-key error paths, and `manifest.yml` prompt rule compliance (no HTML, no hardcoded keys) |
+| Jest unit/integration tests (`tests/escalation-draft-comment.test.ts`, `tests/issue-panel.test.ts`, `tests/sample-chronology.test.ts`, `tests/rovo-lookup.test.ts`, `tests/sample-data-loader.test.ts`) | Verified automatically in CI/local suite | Read-only `draft_escalation` content & zero-write guarantee, server-side unfinished corrective-action guard, duplicate comment prevention, modal confirmation requirement, double-click lock, 403 permission handling, chronology marker parsing, 365-day dynamic shift, chronological precedent (`no-earlier-candidates`), 404/403/429/invalid-key error paths, and `manifest.yml` prompt/scope rules |
 | Offline golden evaluation (`npm run eval`) | Verified automatically | Deterministic precision, recall, and 0 decoy false positives unchanged (`dataset.ts` / `matcher.ts` untouched) |
-| Interactive Rovo chat in Jira | User / judge verification against deployed dev/prod Jira site | Live LLM adherence to Rovo agent instructions when conversing in Jira |
+| Interactive Jira & Rovo verification | Judge / user verification against deployed Jira Cloud site | Live **Add comment** confirmation modal, posted comment visibility in corrective-action Activity tab, duplicate prevention on retry, and live Rovo `draft_escalation` responses |
