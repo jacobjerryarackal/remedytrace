@@ -9,16 +9,75 @@
 @tailwind utilities;
 
 @layer base {
+  :root,
+  html[data-color-mode='light'] {
+    color-scheme: light;
+    --rt-canvas: #f7f6f3;
+    --rt-surface: #ffffff;
+    --rt-surface-subtle: #f2f1ed;
+    --rt-ink: #18181b;
+    --rt-ink-muted: #52525b;
+    --rt-ink-subtle: #71717a;
+    --rt-border-hairline: #e4e4e7;
+    --rt-border-strong: #d4d4d8;
+    --rt-accent: #1d4ed8;
+    --rt-accent-hover: #1e40af;
+    --rt-accent-ink: #ffffff;
+    --rt-accent-soft: #eff6ff;
+    --rt-accent-border: #bfdbfe;
+    --rt-warn-bg: #fffbeb;
+    --rt-warn-border: #fcd34d;
+    --rt-warn-text: #92400e;
+    --rt-crit-bg: #fef2f2;
+    --rt-crit-border: #fca5a5;
+    --rt-crit-text: #b91c1c;
+    --rt-ok-bg: #ecfdf5;
+    --rt-ok-border: #6ee7b7;
+    --rt-ok-text: #047857;
+    --rt-mark-bg: #fef3c7;
+    --rt-mark-border: #f59e0b;
+    --rt-mark-text: #78350f;
+  }
+
+  html[data-color-mode='dark'] {
+    color-scheme: dark;
+    --rt-canvas: #161a1d;
+    --rt-surface: #1d2125;
+    --rt-surface-subtle: #22272b;
+    --rt-ink: #f1f2f4;
+    --rt-ink-muted: #b6c2cf;
+    --rt-ink-subtle: #8c9bab;
+    --rt-border-hairline: #2c333a;
+    --rt-border-strong: #38414a;
+    --rt-accent: #579dff;
+    --rt-accent-hover: #85b8ff;
+    --rt-accent-ink: #0d1626;
+    --rt-accent-soft: #1c2b41;
+    --rt-accent-border: #1d4ed8;
+    --rt-warn-bg: #2b2111;
+    --rt-warn-border: #7f5f01;
+    --rt-warn-text: #f5cd47;
+    --rt-crit-bg: #2e1818;
+    --rt-crit-border: #ae2e24;
+    --rt-crit-text: #fd9891;
+    --rt-ok-bg: #162b22;
+    --rt-ok-border: #216e4e;
+    --rt-ok-text: #7ee2b8;
+    --rt-mark-bg: rgba(245, 205, 71, 0.22);
+    --rt-mark-border: rgba(245, 205, 71, 0.55);
+    --rt-mark-text: #f5cd47;
+  }
+
   html,
   body {
     font-family: 'Geist Sans', ui-sans-serif, system-ui, sans-serif;
-    background-color: #f7f6f3;
-    color: #18181b;
+    background-color: var(--rt-canvas);
+    color: var(--rt-ink);
   }
 
   ::selection {
-    background-color: #dbeafe;
-    color: #1e3a8a;
+    background-color: var(--rt-accent-soft);
+    color: var(--rt-accent);
   }
 
   .tabular-nums {

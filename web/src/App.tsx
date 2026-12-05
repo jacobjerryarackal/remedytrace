@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MemoryRouter, NavigationType, Route, Router, Routes } from 'react-router-dom';
+import { MemoryRouter, Navigate, NavigationType, Route, Router, Routes } from 'react-router-dom';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { AppShell } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
 import {
   createForgeHistorySafe,
+  enableForgeThemeSafe,
   type ForgeHistoryAdapter,
 } from '@/lib/forge-bridge';
 import { fetchWorkspaceSnapshot } from '@/lib/workspace-client';
@@ -12,7 +13,6 @@ import { EvaluationLabPage } from '@/pages/EvaluationLabPage';
 import { IncidentDetailPage } from '@/pages/IncidentDetailPage';
 import { IncidentsPage } from '@/pages/IncidentsPage';
 import { OverviewPage } from '@/pages/OverviewPage';
-import { ReliabilityDebtPage } from '@/pages/ReliabilityDebtPage';
 import { RemediationPage } from '@/pages/RemediationPage';
 import { RovoAssistantPage } from '@/pages/RovoAssistantPage';
 
@@ -41,6 +41,16 @@ export default function App() {
     action: NavigationType;
     location: { pathname: string; search: string; hash: string };
   } | null>(null);
+
+  useEffect(() => {
+    let cleanupTheme: (() => void) | undefined;
+    void enableForgeThemeSafe().then((cleanup) => {
+      cleanupTheme = cleanup;
+    });
+    return () => {
+      if (cleanupTheme) cleanupTheme();
+    };
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -99,13 +109,9 @@ export default function App() {
 
   const content = loading && !snapshot ? (
     <div className="space-y-4" aria-busy="true" aria-label="Loading workspace">
-      <div className="h-7 w-64 animate-pulse rounded bg-borderHairline" />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        {[1, 2, 3, 4].map((idx) => (
-          <div key={idx} className="h-24 animate-pulse rounded-md border border-borderHairline bg-surface" />
-        ))}
-      </div>
-      <div className="h-64 animate-pulse rounded-md border border-borderHairline bg-surface" />
+      <div className="h-6 w-64 animate-pulse rounded bg-borderHairline" />
+      <div className="h-56 animate-pulse rounded-md border border-borderHairline bg-surface" />
+      <div className="h-40 animate-pulse rounded-md border border-borderHairline bg-surface" />
     </div>
   ) : errorMessage ? (
     <div
@@ -134,7 +140,7 @@ export default function App() {
       <Route path="/incidents" element={<IncidentsPage snapshot={snapshot} />} />
       <Route path="/incidents/:issueKey" element={<IncidentDetailPage snapshot={snapshot} />} />
       <Route path="/remediation" element={<RemediationPage snapshot={snapshot} />} />
-      <Route path="/debt" element={<ReliabilityDebtPage snapshot={snapshot} />} />
+      <Route path="/debt" element={<Navigate to="/remediation" replace />} />
       <Route path="/rovo" element={<RovoAssistantPage snapshot={snapshot} />} />
       <Route path="/evaluation" element={<EvaluationLabPage snapshot={snapshot} />} />
       <Route

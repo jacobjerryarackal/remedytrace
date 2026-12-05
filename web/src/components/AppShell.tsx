@@ -1,36 +1,22 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import {
-  Activity,
-  Bot,
-  CheckSquare,
-  FlaskConical,
-  Layers,
-  LayoutDashboard,
-  Menu,
-  RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-  X,
-} from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-interface NavItem {
+interface NavTab {
   to: string;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
-  { to: '/incidents', label: 'Incident Intelligence', icon: Activity },
-  { to: '/remediation', label: 'Remediation Tracking', icon: CheckSquare },
-  { to: '/debt', label: 'Reliability Debt', icon: ShieldAlert },
-  { to: '/rovo', label: 'Rovo Assistant', icon: Bot },
-  { to: '/evaluation', label: 'Evaluation Laboratory', icon: FlaskConical },
+const NAV_TABS: NavTab[] = [
+  { to: '/', label: 'Overview' },
+  { to: '/incidents', label: 'Incidents' },
+  { to: '/remediation', label: 'Remediation' },
+  { to: '/rovo', label: 'Assistant' },
+  { to: '/evaluation', label: 'Evaluation' },
 ];
 
 export function AppShell({
@@ -50,99 +36,102 @@ export function AppShell({
   onResetDemo: () => void;
   children: React.ReactNode;
 }) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
 
-  const navContent = (
-    <nav aria-label="Primary sections" className="flex flex-col gap-0.5 px-3 py-3">
-      {NAV_ITEMS.map((item) => {
-        const Icon = item.icon;
-        const active =
-          item.to === '/'
-            ? location.pathname === '/'
-            : location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
-
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            onClick={() => setMobileMenuOpen(false)}
-            className={cn(
-              'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
-              active
-                ? 'bg-surface text-ink shadow-sm ring-1 ring-borderHairline'
-                : 'text-inkMuted hover:bg-surface/60 hover:text-ink',
-            )}
-          >
-            <Icon className={cn('h-4 w-4 shrink-0', active ? 'text-accent' : 'text-inkSubtle')} />
-            <span className="truncate">{item.label}</span>
-          </NavLink>
-        );
-      })}
-    </nav>
-  );
-
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink lg:flex-row">
-      {/* Desktop Left Rail */}
-      <aside className="hidden w-60 shrink-0 border-r border-borderHairline bg-surfaceSubtle lg:flex lg:flex-col lg:justify-between">
-        <div>
-          <div className="flex items-center justify-between border-b border-borderHairline px-4 py-3.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded bg-accent text-white">
-                <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              </div>
-              <span className="text-sm font-semibold tracking-tight text-ink">RemedyTrace</span>
-            </div>
-            <span className="font-mono text-[11px] text-inkSubtle">
-              v{snapshot?.algorithmVersion ?? '2.0.0'}
-            </span>
-          </div>
-          {navContent}
-        </div>
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+      {/* Horizontal Top Tab Bar (no duplicate Jira app title/header) */}
+      <header className="border-b border-borderHairline bg-surface">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <nav
+            aria-label="Primary sections"
+            className="flex flex-wrap items-center gap-1 sm:gap-2"
+          >
+            {NAV_TABS.map((tab) => {
+              const active =
+                tab.to === '/'
+                  ? location.pathname === '/'
+                  : location.pathname === tab.to || location.pathname.startsWith(`${tab.to}/`);
 
-        <div className="border-t border-borderHairline p-3 text-xs text-inkMuted">
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-ink">Access policy</span>
+              return (
+                <NavLink
+                  key={tab.to}
+                  to={tab.to}
+                  className={cn(
+                    'border-b-2 px-2.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-3',
+                    active
+                      ? 'border-accent text-ink'
+                      : 'border-transparent text-inkMuted hover:border-borderStrong hover:text-ink',
+                  )}
+                >
+                  {tab.label}
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          <div className="hidden items-center gap-2 text-xs text-inkSubtle md:flex">
             <Badge variant="neutral">Read-only</Badge>
-          </div>
-          <p className="mt-1.5 leading-relaxed">
-            {mode === 'demo'
-              ? 'Demo sandbox runs offline on synthetic fixtures. Zero Jira records created.'
-              : 'Live mode reads Jira via asUser permissions with read:jira-work only.'}
-          </p>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Global Header Bar */}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-borderHairline bg-surface px-4 py-2.5 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="lg:hidden"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileMenuOpen}
-            >
-              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-            </Button>
-
-            <div className="flex items-center gap-2 lg:hidden">
-              <span className="text-sm font-semibold tracking-tight text-ink">RemedyTrace</span>
-            </div>
-
             {snapshot && (
-              <span className="hidden text-xs text-inkMuted sm:inline-block">
-                {snapshot.windowLabel} · Limit {snapshot.retrievalLimit}
+              <span className="font-mono tabular-nums">
+                {snapshot.windowLabel} · Cap {snapshot.retrievalLimit}
+              </span>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Prominent DEMO DATA isolation banner whenever Demo Mode is active */}
+      {mode === 'demo' && (
+        <div
+          role="status"
+          data-testid="demo-data-banner"
+          className="border-b border-warnBorder bg-warnBg px-4 py-2 text-xs text-warnText sm:px-6"
+        >
+          <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Badge variant="warning" className="font-mono uppercase tracking-wider">
+                DEMO DATA
+              </Badge>
+              <span>
+                Synthetic evaluation corpus active (25 incidents, 6 repeat pairs, 5 decoys, 4
+                unfinished and 3 completed actions). Isolated from Jira.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onModeChange('live')}
+              className="font-medium underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              Switch to Live Jira
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Workspace with Content-Header Controls */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
+        <div
+          data-testid="content-header-controls"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-borderHairline pb-3.5"
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-inkMuted">
+            <span className="font-medium text-ink">
+              {mode === 'demo' ? 'Synthetic Demo Sandbox' : 'Live Jira Workspace'}
+            </span>
+            <span className="text-inkSubtle">
+              {mode === 'demo'
+                ? 'Offline fixtures only (zero Jira writes)'
+                : 'asUser read:jira-work only'}
+            </span>
+            {snapshot && (
+              <span className="font-mono text-inkSubtle md:hidden">
+                {snapshot.windowLabel}
               </span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {/* Explicit Live Jira vs Safe Demo Mode Toggle */}
             <div
               role="group"
               aria-label="Data source mode"
@@ -189,46 +178,13 @@ export function AppShell({
                 className={cn('h-3.5 w-3.5', loading && 'animate-spin')}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">Refresh</span>
+              <span>Refresh</span>
             </Button>
           </div>
-        </header>
+        </div>
 
-        {/* Mobile/Tablet Collapsible Nav Drawer */}
-        {mobileMenuOpen && (
-          <div className="border-b border-borderHairline bg-surfaceSubtle lg:hidden">
-            {navContent}
-          </div>
-        )}
-
-        {/* Prominent DEMO DATA isolation banner whenever Demo Mode is active */}
-        {mode === 'demo' && (
-          <div
-            role="status"
-            data-testid="demo-data-banner"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-warnBorder bg-warnBg px-4 py-2 text-xs text-warnText sm:px-6"
-          >
-            <div className="flex items-center gap-2">
-              <Badge variant="warning" className="font-mono uppercase tracking-wider">
-                DEMO DATA
-              </Badge>
-              <span>
-                Synthetic evaluation corpus active (25 incidents, 6 repeat pairs, 5 decoys, 4
-                unfinished and 3 completed corrective actions). Separate from Jira.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onModeChange('live')}
-              className="font-medium underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              Switch to Live Jira
-            </button>
-          </div>
-        )}
-
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
-      </div>
+        {children}
+      </main>
     </div>
   );
 }

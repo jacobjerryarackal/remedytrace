@@ -2,11 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
+import { selectTopRecurringShowcase } from '@core/workspace-view-helpers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   ActionStatusBadge,
-  EmptyStatePanel,
   JiraExternalLink,
   TierBadge,
   formatShortDate,
@@ -19,130 +19,345 @@ export function OverviewPage({
   snapshot: WorkspaceSnapshot;
   onModeChange: (nextMode: WorkspaceMode) => void;
 }) {
-  const matchedIncidents = snapshot.incidents.filter((i) => i.analysis.matches.length > 0);
-  const unfinishedActions = snapshot.remediationActions.filter((a) => a.isUnfinished);
-  const recentActivity = snapshot.incidents.slice(0, 8);
+  const showcase = selectTopRecurringShowcase(
+    snapshot.incidents,
+    snapshot.remediationActions,
+    snapshot.generatedAtIso,
+  );
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-borderHairline pb-4">
-        <div>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="text-xl font-semibold tracking-tight text-ink">
             Incident intelligence overview
           </h1>
-          <p className="mt-1 max-w-2xl text-sm text-inkMuted">{snapshot.dataScopeNote}</p>
-        </div>
-        <div className="flex items-center gap-2">
           <Link
             to="/incidents"
             className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            Browse all incidents
+            All incidents
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
+
+        {/* Single factual summary line replacing four KPI cards */}
+        <p
+          aria-label="Summary counts"
+          className="text-sm leading-relaxed text-inkMuted tabular-nums"
+        >
+          <span className="font-semibold text-ink">{snapshot.summary.eligibleIncidentCount}</span>{' '}
+          {snapshot.summary.eligibleIncidentCount === 1 ? 'eligible incident' : 'eligible incidents'}
+          {' · '}
+          <span className="font-semibold text-ink">{snapshot.summary.incidentsWithMatchesCount}</span>{' '}
+          {snapshot.summary.incidentsWithMatchesCount === 1 ? 'recurring match' : 'recurring matches'}
+          {' · '}
+          <span className="font-semibold text-ink">
+            {snapshot.summary.openCorrectiveActionsCount}
+          </span>{' '}
+          unfinished{' '}
+          {snapshot.summary.openCorrectiveActionsCount === 1
+            ? 'corrective action'
+            : 'corrective actions'}
+          {snapshot.summary.overdueCorrectiveActionsCount > 0 && (
+            <>
+              {' '}
+              (
+              <span className="font-medium text-critText">
+                {snapshot.summary.overdueCorrectiveActionsCount} overdue
+              </span>
+              )
+            </>
+          )}
+          {' · '}
+          <span>{snapshot.summary.completedCorrectiveActionsCount} completed</span>
+          {snapshot.limitReached && (
+            <span className="font-mono text-xs text-inkSubtle">
+              {' · '}
+              Cap reached ({snapshot.retrievalLimit} max)
+            </span>
+          )}
+        </p>
       </div>
 
-      {/* Unified divided summary strip — crisp tabular numbers, no card soup */}
-      <section
-        aria-label="Summary metrics"
-        className="grid grid-cols-1 divide-y divide-borderHairline rounded-md border border-borderHairline bg-surface sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4"
-      >
-        <div className="p-4">
-          <p className="text-xs font-medium text-inkMuted">Eligible incidents</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
-            {snapshot.summary.eligibleIncidentCount}
-          </p>
-          <p className="mt-1 text-xs text-inkSubtle">
-            {snapshot.limitReached
-              ? `Cap reached (${snapshot.retrievalLimit} max)`
-              : snapshot.windowLabel}
-          </p>
-        </div>
-
-        <div className="p-4">
-          <p className="text-xs font-medium text-inkMuted">Recurring matches</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
-            {snapshot.summary.incidentsWithMatchesCount}
-          </p>
-          <p className="mt-1 text-xs text-inkSubtle">Strong or Possible evidence tier</p>
-        </div>
-
-        <div className="p-4">
-          <p className="text-xs font-medium text-inkMuted">Open corrective actions</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
-            {snapshot.summary.openCorrectiveActionsCount}
-          </p>
-          <p className="mt-1 text-xs text-inkSubtle">
-            {snapshot.summary.completedCorrectiveActionsCount} completed linked actions
-          </p>
-        </div>
-
-        <div className="p-4">
-          <p className="text-xs font-medium text-inkMuted">Overdue actions</p>
-          <p
-            className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
-              snapshot.summary.overdueCorrectiveActionsCount > 0 ? 'text-critText' : 'text-ink'
-            }`}
+      {!showcase ? (
+        <section
+          data-testid="overview-empty-state"
+          className="rounded-md border border-borderHairline bg-surface px-6 py-7"
+        >
+          <div className="max-w-2xl space-y-2">
+            <h2 className="text-base font-semibold text-ink">
+              {snapshot.summary.eligibleIncidentCount <= 1
+                ? 'Not enough incident history in Jira yet to detect recurrence'
+                : 'No recurring incident matches found in this window'}
+            </h2>
+            <p className="text-sm leading-relaxed text-inkMuted">
+              {snapshot.emptyStateReason ??
+                'RemedyTrace requires at least two incidents with matching component or symptom evidence in the bounded retrieval window.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-3">
+              <Button variant="default" size="sm" onClick={() => onModeChange('demo')}>
+                Preview demo data
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled
+                aria-disabled="true"
+                title="Write capability planned for a future phase"
+              >
+                Load sample incidents into Jira (coming next)
+              </Button>
+            </div>
+            <p className="pt-1 text-xs text-inkSubtle">
+              Previewing demo data stays strictly read-only on offline synthetic fixtures.
+            </p>
+          </div>
+        </section>
+      ) : (
+        <>
+          {/* Signature Moment Panel: Current -> Earlier -> Unfinished Corrective Action -> Evidence */}
+          <section
+            aria-label="Top recurring incident match"
+            data-testid="signature-match-panel"
+            className="overflow-hidden rounded-md border border-borderStrong bg-surface"
           >
-            {snapshot.summary.overdueCorrectiveActionsCount}
-          </p>
-          <p className="mt-1 text-xs text-inkSubtle">Unfinished with past Jira due date</p>
-        </div>
-      </section>
-
-      {snapshot.emptyStateReason && matchedIncidents.length === 0 ? (
-        <EmptyStatePanel
-          title={
-            snapshot.summary.eligibleIncidentCount === 1
-              ? 'Insufficient history for cross-incident matching'
-              : 'No recurring incident matches in the current window'
-          }
-          description={snapshot.emptyStateReason}
-          actionLabel={snapshot.mode === 'live' ? 'Inspect Safe Demo Mode (25 incidents)' : undefined}
-          onAction={snapshot.mode === 'live' ? () => onModeChange('demo') : undefined}
-        />
-      ) : null}
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Recurring Incident Matches */}
-        <section className="xl:col-span-7">
-          <div className="rounded-md border border-borderHairline bg-surface">
-            <div className="flex items-center justify-between border-b border-borderHairline px-4 py-3">
-              <h2 className="text-sm font-semibold text-ink">Recurring incident matches</h2>
-              <span className="font-mono text-xs text-inkSubtle">
-                {matchedIncidents.length} matched
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderHairline bg-surfaceSubtle px-5 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-inkMuted">
+                  Top recurring match
+                </span>
+                <TierBadge tier={showcase.topMatch.tier} />
+                <span className="font-mono text-xs font-medium tabular-nums text-inkMuted">
+                  Score {showcase.topMatch.score.toFixed(4)}
+                </span>
+              </div>
+              <Link
+                to={`/incidents/${encodeURIComponent(showcase.incident.key)}`}
+                className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                Compare side-by-side
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
 
-            {matchedIncidents.length === 0 ? (
-              <div className="px-4 py-6 text-sm text-inkMuted">
-                No historical incident pairs exceeded confidence thresholds in {snapshot.windowLabel}.
+            {/* 3-Step Narrative Flow */}
+            <div className="grid grid-cols-1 gap-3 p-5 lg:grid-cols-[1fr_auto_1fr_auto_1.15fr] lg:items-stretch">
+              {/* 1. Current incident */}
+              <div className="flex flex-col justify-between rounded border border-borderHairline bg-canvas p-4">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                      1 · Current incident
+                    </span>
+                    <Badge variant="neutral">{showcase.incident.status ?? 'Open'}</Badge>
+                  </div>
+                  <div className="mt-2">
+                    <JiraExternalLink
+                      issueKey={showcase.incident.key}
+                      issueUrl={showcase.incident.issueUrl}
+                      isSyntheticDemo={showcase.incident.isSyntheticDemo}
+                    />
+                  </div>
+                  <p className="mt-2 text-sm font-medium leading-snug text-ink">
+                    <Link
+                      to={`/incidents/${encodeURIComponent(showcase.incident.key)}`}
+                      className="hover:text-accent hover:underline"
+                    >
+                      {showcase.incident.summary}
+                    </Link>
+                  </p>
+                </div>
+                <p className="mt-3 font-mono text-xs text-inkSubtle">
+                  {showcase.incident.components.join(', ') || 'No component'} ·{' '}
+                  {formatShortDate(showcase.incident.created)}
+                </p>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="flex items-center justify-center text-inkSubtle lg:px-0.5"
+              >
+                <ArrowRight className="h-4 w-4 rotate-90 lg:rotate-0" />
+              </div>
+
+              {/* 2. Matched earlier incident */}
+              <div className="flex flex-col justify-between rounded border border-borderHairline bg-canvas p-4">
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                      2 · Matched earlier incident
+                    </span>
+                    <Badge variant="neutral">{showcase.topMatch.status ?? 'Closed'}</Badge>
+                  </div>
+                  <div className="mt-2">
+                    <JiraExternalLink
+                      issueKey={showcase.topMatch.historicalIssueKey}
+                      issueUrl={showcase.topMatch.historicalIssueUrl}
+                      isSyntheticDemo={showcase.incident.isSyntheticDemo}
+                    />
+                  </div>
+                  <p className="mt-2 text-sm font-medium leading-snug text-ink">
+                    <Link
+                      to={`/incidents/${encodeURIComponent(showcase.topMatch.historicalIssueKey)}`}
+                      className="hover:text-accent hover:underline"
+                    >
+                      {showcase.topMatch.summary}
+                    </Link>
+                  </p>
+                </div>
+                <p className="mt-3 font-mono text-xs text-inkSubtle">
+                  Occurred {formatShortDate(showcase.topMatch.created)}
+                </p>
+              </div>
+
+              <div
+                aria-hidden="true"
+                className="flex items-center justify-center text-inkSubtle lg:px-0.5"
+              >
+                <ArrowRight className="h-4 w-4 rotate-90 lg:rotate-0" />
+              </div>
+
+              {/* 3. Unfinished corrective action */}
+              <div
+                className={`flex flex-col justify-between rounded border p-4 ${
+                  showcase.primaryAction?.isOverdue
+                    ? 'border-critBorder bg-critBg'
+                    : showcase.primaryAction?.isUnfinished
+                      ? 'border-warnBorder bg-warnBg'
+                      : 'border-borderHairline bg-canvas'
+                }`}
+              >
+                {showcase.primaryAction ? (
+                  <>
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                          3 · Linked corrective action
+                        </span>
+                        <ActionStatusBadge
+                          classification={showcase.primaryAction.classification}
+                          isOverdue={showcase.primaryAction.isOverdue}
+                        />
+                      </div>
+                      <div className="mt-2">
+                        <JiraExternalLink
+                          issueKey={showcase.primaryAction.issueKey}
+                          issueUrl={showcase.primaryAction.issueUrl}
+                          isSyntheticDemo={showcase.incident.isSyntheticDemo}
+                        />
+                      </div>
+                      <p className="mt-2 text-sm font-medium leading-snug text-ink">
+                        {showcase.primaryAction.summary}
+                      </p>
+                    </div>
+                    <dl className="mt-3 grid grid-cols-2 gap-2 border-t border-borderHairline/70 pt-2.5 text-xs">
+                      <div>
+                        <dt className="text-inkSubtle">Owner</dt>
+                        <dd className="font-medium text-ink">
+                          {showcase.primaryAction.assignee ?? 'Unassigned'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-inkSubtle">Days open</dt>
+                        <dd className="font-mono tabular-nums font-medium text-ink">
+                          {showcase.primaryAction.ageDays !== null
+                            ? `${showcase.primaryAction.ageDays}d open`
+                            : 'N/A'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </>
+                ) : (
+                  <div className="flex h-full flex-col justify-between">
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                        3 · Linked corrective action
+                      </span>
+                      <p className="mt-2 text-sm font-medium text-ink">
+                        No linked corrective action recorded on{' '}
+                        {showcase.topMatch.historicalIssueKey}.
+                      </p>
+                    </div>
+                    <p className="mt-3 text-xs text-inkMuted">
+                      {showcase.topMatch.correctiveActionsMessage}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Evidence list */}
+            <div className="border-t border-borderHairline px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+                  Matching evidence ({showcase.topMatch.evidence.signals.length} signals)
+                </h2>
+                <span className="text-xs text-inkSubtle">
+                  {showcase.incident.analysis.assessment.nonCausationNote}
+                </span>
+              </div>
+              <ul className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+                {showcase.topMatch.evidence.signals.map((sig, idx) => (
+                  <li
+                    key={`${sig.kind}-${idx}`}
+                    className="flex items-baseline justify-between gap-3 rounded border border-borderHairline bg-canvas px-3 py-2 text-xs"
+                  >
+                    <span className="text-inkMuted">
+                      <strong className="font-medium text-ink">{sig.label}:</strong> {sig.detail}
+                    </span>
+                    <span className="shrink-0 font-mono tabular-nums text-inkSubtle">
+                      +{sig.weightedContribution.toFixed(4)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          {/* Compact List of Other Recurring Matches */}
+          <section className="overflow-hidden rounded-md border border-borderHairline bg-surface">
+            <div className="flex items-center justify-between border-b border-borderHairline px-4 py-3">
+              <h2 className="text-sm font-semibold text-ink">Other recurring matches</h2>
+              <Link
+                to="/remediation"
+                className="text-xs font-medium text-accent hover:underline"
+              >
+                All remediation actions
+              </Link>
+            </div>
+
+            {showcase.remainingMatches.length === 0 ? (
+              <div className="px-4 py-5 text-sm text-inkMuted">
+                No additional recurring matches in this window.
               </div>
             ) : (
               <div className="divide-y divide-borderHairline">
-                {matchedIncidents.map((item) => {
+                {showcase.remainingMatches.map((item) => {
                   const topMatch = item.analysis.matches[0];
-                  const openCount = topMatch.correctiveActions.filter((a) => a.isUnfinished).length;
+                  const openCount = topMatch.correctiveActions.filter(
+                    (c) => c.isUnfinished,
+                  ).length;
+
                   return (
                     <div
                       key={item.key}
-                      className="flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-canvas sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link
                             to={`/incidents/${encodeURIComponent(item.key)}`}
-                            className="font-mono text-xs font-medium text-accent hover:underline"
+                            className="font-mono text-xs font-semibold text-ink hover:text-accent hover:underline"
                           >
                             {item.key}
                           </Link>
                           <TierBadge tier={topMatch.tier} />
-                          <span className="font-mono text-xs tabular-nums text-inkMuted">
-                            {topMatch.score.toFixed(2)}
+                          <span className="font-mono text-xs tabular-nums text-inkSubtle">
+                            {topMatch.score.toFixed(4)}
                           </span>
-                          <span className="text-xs text-inkSubtle">
-                            resembles{' '}
+                          <span className="text-xs text-inkMuted">
+                            → matched{' '}
                             <Link
                               to={`/incidents/${encodeURIComponent(topMatch.historicalIssueKey)}`}
                               className="font-mono font-medium text-ink hover:underline"
@@ -152,21 +367,18 @@ export function OverviewPage({
                           </span>
                         </div>
                         <p className="truncate text-sm text-ink">{item.summary}</p>
-                        <p className="text-xs text-inkMuted">
-                          {topMatch.explanation.reasons[0]}
-                        </p>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
                         {openCount > 0 ? (
-                          <Badge variant="warning">{openCount} unfinished fix</Badge>
+                          <Badge variant="warning">{openCount} unfinished</Badge>
                         ) : topMatch.correctiveActions.length > 0 ? (
-                          <Badge variant="success">Linked fix done</Badge>
+                          <Badge variant="success">Fix completed</Badge>
                         ) : (
                           <Badge variant="neutral">No linked fix</Badge>
                         )}
                         <Button variant="ghost" size="sm" asChild>
-                          <Link to={`/incidents/${encodeURIComponent(item.key)}`}>Inspect</Link>
+                          <Link to={`/incidents/${encodeURIComponent(item.key)}`}>Compare</Link>
                         </Button>
                       </div>
                     </div>
@@ -174,178 +386,9 @@ export function OverviewPage({
                 })}
               </div>
             )}
-          </div>
-        </section>
-
-        {/* Unfinished Linked Corrective Actions */}
-        <section className="xl:col-span-5">
-          <div className="rounded-md border border-borderHairline bg-surface">
-            <div className="flex items-center justify-between border-b border-borderHairline px-4 py-3">
-              <h2 className="text-sm font-semibold text-ink">Unfinished linked actions</h2>
-              <Link
-                to="/remediation"
-                className="text-xs font-medium text-accent hover:underline"
-              >
-                View all
-              </Link>
-            </div>
-
-            {unfinishedActions.length === 0 ? (
-              <div className="px-4 py-6 text-sm text-inkMuted">
-                No linked corrective actions are currently open in this dataset.
-              </div>
-            ) : (
-              <div className="divide-y divide-borderHairline">
-                {unfinishedActions.slice(0, 6).map((action) => (
-                  <div key={`${action.linkedHistoricalIncidentKey}-${action.issueKey}`} className="px-4 py-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <JiraExternalLink
-                        issueKey={action.issueKey}
-                        issueUrl={action.issueUrl}
-                        isSyntheticDemo={action.isSyntheticDemo}
-                      />
-                      <ActionStatusBadge
-                        classification={action.classification}
-                        isOverdue={action.isOverdue}
-                      />
-                    </div>
-                    <p className="mt-1.5 text-sm text-ink">{action.summary}</p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-inkMuted">
-                      <span>Owner: {action.assignee ?? 'Unassigned'}</span>
-                      <span>
-                        Source:{' '}
-                        <Link
-                          to={`/incidents/${encodeURIComponent(action.linkedHistoricalIncidentKey)}`}
-                          className="font-mono text-ink hover:underline"
-                        >
-                          {action.linkedHistoricalIncidentKey}
-                        </Link>
-                      </span>
-                      {action.ageDays !== null && (
-                        <span className="font-mono tabular-nums">{action.ageDays}d open</span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* Recent Incident Activity */}
-      <section className="rounded-md border border-borderHairline bg-surface">
-        <div className="flex items-center justify-between border-b border-borderHairline px-4 py-3">
-          <h2 className="text-sm font-semibold text-ink">Recent incident activity</h2>
-          <span className="text-xs text-inkSubtle">
-            Showing {recentActivity.length} of {snapshot.incidents.length} eligible incidents
-          </span>
-        </div>
-
-        {recentActivity.length === 0 ? (
-          <div className="px-4 py-6 text-sm text-inkMuted">
-            No eligible incidents retrieved in {snapshot.windowLabel}.
-          </div>
-        ) : (
-          <>
-            {/* Mobile stacked rows (<768px) to avoid horizontal table truncation */}
-            <div className="divide-y divide-borderHairline md:hidden">
-              {recentActivity.map((inc) => {
-                const top = inc.analysis.matches[0];
-                return (
-                  <div key={inc.key} className="space-y-1.5 px-4 py-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Link
-                        to={`/incidents/${encodeURIComponent(inc.key)}`}
-                        className="font-mono text-xs font-medium text-accent hover:underline"
-                      >
-                        {inc.key}
-                      </Link>
-                      <div className="flex items-center gap-1.5">
-                        <Badge variant="neutral">{inc.status ?? 'Unknown'}</Badge>
-                        <span className="font-mono text-xs tabular-nums text-inkMuted">
-                          {formatShortDate(inc.created)}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-sm text-ink">{inc.summary}</p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-inkMuted">
-                      <span className="font-mono">
-                        {inc.components[0] ?? inc.issueType ?? 'Unassigned'}
-                      </span>
-                      {top ? (
-                        <div className="flex items-center gap-1.5">
-                          <TierBadge tier={top.tier} />
-                          <span className="font-mono text-xs text-ink">{top.historicalIssueKey}</span>
-                        </div>
-                      ) : (
-                        <span className="text-inkSubtle">No strong match</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Structured desktop/tablet table (>=768px) */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-borderHairline bg-surfaceSubtle text-xs font-medium text-inkMuted">
-                    <th className="px-3 py-2.5 lg:px-4">Key</th>
-                    <th className="px-3 py-2.5 lg:px-4">Summary</th>
-                    <th className="hidden px-3 py-2.5 lg:table-cell lg:px-4">Service</th>
-                    <th className="px-3 py-2.5 lg:px-4">Status</th>
-                    <th className="hidden px-3 py-2.5 lg:table-cell lg:px-4">Created</th>
-                    <th className="px-3 py-2.5 lg:px-4">Match</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-borderHairline">
-                  {recentActivity.map((inc) => {
-                    const top = inc.analysis.matches[0];
-                    return (
-                      <tr key={inc.key} className="hover:bg-canvas">
-                        <td className="whitespace-nowrap px-3 py-2.5 lg:px-4">
-                          <Link
-                            to={`/incidents/${encodeURIComponent(inc.key)}`}
-                            className="font-mono text-xs font-medium text-accent hover:underline"
-                          >
-                            {inc.key}
-                          </Link>
-                        </td>
-                        <td className="max-w-[240px] truncate px-3 py-2.5 text-ink lg:max-w-md lg:px-4">
-                          {inc.summary}
-                        </td>
-                        <td className="hidden whitespace-nowrap px-3 py-2.5 text-xs text-inkMuted lg:table-cell lg:px-4">
-                          {inc.components[0] ?? inc.issueType ?? 'Unassigned'}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 lg:px-4">
-                          <Badge variant="neutral">{inc.status ?? 'Unknown'}</Badge>
-                        </td>
-                        <td className="hidden whitespace-nowrap px-3 py-2.5 font-mono text-xs tabular-nums text-inkMuted lg:table-cell lg:px-4">
-                          {formatShortDate(inc.created)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 lg:px-4">
-                          {top ? (
-                            <div className="flex items-center gap-1.5">
-                              <TierBadge tier={top.tier} />
-                              <span className="font-mono text-xs text-inkMuted">
-                                {top.historicalIssueKey}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-inkSubtle">No strong match</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </section>
+          </section>
+        </>
+      )}
     </div>
   );
 }

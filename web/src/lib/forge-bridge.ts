@@ -27,6 +27,41 @@ export function isRunningInsideForgeIframe(): boolean {
   }
 }
 
+export async function enableForgeThemeSafe(): Promise<() => void> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => undefined;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const queryTheme = params.get('theme');
+  if (queryTheme === 'dark' || queryTheme === 'light') {
+    document.documentElement.dataset.colorMode = queryTheme;
+    return () => undefined;
+  }
+
+  if (isRunningInsideForgeIframe()) {
+    try {
+      const { view } = await import('@forge/bridge');
+      if (view?.theme?.enable) {
+        await view.theme.enable();
+      }
+      return () => undefined;
+    } catch {
+      // Fall through to system preference detection
+    }
+  }
+
+  const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+  const applyMedia = () => {
+    document.documentElement.dataset.colorMode = media?.matches ? 'dark' : 'light';
+  };
+  applyMedia();
+  media?.addEventListener?.('change', applyMedia);
+  return () => {
+    media?.removeEventListener?.('change', applyMedia);
+  };
+}
+
 export async function createForgeHistorySafe(): Promise<ForgeHistoryAdapter | null> {
   if (!isRunningInsideForgeIframe()) {
     return null;

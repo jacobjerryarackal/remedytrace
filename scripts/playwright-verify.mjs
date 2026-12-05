@@ -9,7 +9,7 @@ const { chromium } = require(path.resolve('web/node_modules/playwright-core'));
 const DIST_DIR = path.resolve('web/dist');
 const SCREENSHOT_DIR = path.resolve(
   process.env.SCREENSHOT_OUT_DIR ||
-    'C:/Users/JACOB/.gemini/antigravity/brain/dc775366-c69d-411a-904e-6c45b5f4230e/phase4-screenshots',
+    'C:/Users/JACOB/.gemini/antigravity/brain/dc775366-c69d-411a-904e-6c45b5f4230e/phase4-1-screenshots',
 );
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -47,9 +47,10 @@ function startStaticServer() {
     const urlPath = (req.url || '/').split('?')[0];
     const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
     const filePath = path.join(DIST_DIR, rel);
-    const resolved = fs.existsSync(filePath) && fs.statSync(filePath).isFile()
-      ? filePath
-      : path.join(DIST_DIR, 'index.html');
+    const resolved =
+      fs.existsSync(filePath) && fs.statSync(filePath).isFile()
+        ? filePath
+        : path.join(DIST_DIR, 'index.html');
     const ext = path.extname(resolved);
     res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
     fs.createReadStream(resolved).pipe(res);
@@ -78,7 +79,6 @@ async function run() {
   };
 
   try {
-    // 1. Desktop (1440x900) full functional + Demo/Live isolation + 7 screen checks
     const desktopCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await desktopCtx.newPage();
 
@@ -92,7 +92,7 @@ async function run() {
       results.failedRequests.push(`${req.url()} (${req.failure()?.errorText})`);
     });
 
-    // Check CSP compliance on built HTML
+    // CSP check
     const builtHtml = fs.readFileSync(path.join(DIST_DIR, 'index.html'), 'utf8');
     const inlineScripts = (builtHtml.match(/<script(?![^>]*\bsrc=)[^>]*>/gi) || []).length;
     if (inlineScripts !== 0) {
@@ -100,7 +100,7 @@ async function run() {
     }
     results.assertions.push('Built index.html has 0 inline <script> tags');
 
-    // A) Live Mode empty state check (zero demo data leakage)
+    // A) Live Mode empty state check (zero demo leakage + 2 empty actions + no duplicate app header)
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'Incident intelligence overview' }).waitFor();
     const liveBannerCount = await page.getByTestId('demo-data-banner').count();
@@ -109,120 +109,154 @@ async function run() {
     if (liveBody.includes('FIXTURE-01')) {
       throw new Error('Synthetic FIXTURE-01 leaked into Live mode!');
     }
-    results.assertions.push('Live mode shows 0 synthetic fixtures and no DEMO DATA banner');
-    const liveShot = path.join(SCREENSHOT_DIR, '01-live-empty-desktop.png');
-    await page.screenshot({ path: liveShot, fullPage: true });
-    results.screenshots.push(liveShot);
+    if (liveBody.includes('RemedyTrace v2.0.0')) {
+      throw new Error('Duplicate RemedyTrace v2.0.0 header should be removed');
+    }
+    const disabledSampleBtn = page.getByRole('button', {
+      name: 'Load sample incidents into Jira (coming next)',
+    });
+    if (!(await disabledSampleBtn.isDisabled())) {
+      throw new Error('Load sample incidents into Jira (coming next) must be disabled');
+    }
+    results.assertions.push('Live empty state shows Preview demo data + disabled sample loader and no duplicate title');
 
     // B) Live error handling check
     await page.goto(`${baseUrl}?liveState=error`, { waitUntil: 'networkidle' });
     await page.getByRole('alert').waitFor();
-    results.assertions.push('Live API/auth error renders accessible alert with Retry and Demo fallback');
+    results.assertions.push('Live error renders accessible alert');
 
-    // C) Switch to Safe Demo Mode and inspect all 7 screens at desktop (1440x900)
-    await page.getByRole('button', { name: 'Open Safe Demo Mode' }).click();
+    // C) Demo Overview (signature moment panel + 1 summary line + compact matches)
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Preview demo data' }).click();
     await page.getByTestId('demo-data-banner').waitFor();
-    await page.getByRole('heading', { name: 'Incident intelligence overview' }).waitFor();
-    const overviewShot = path.join(SCREENSHOT_DIR, '02-demo-overview-desktop.png');
-    await page.screenshot({ path: overviewShot, fullPage: true });
-    results.screenshots.push(overviewShot);
+    await page.getByTestId('signature-match-panel').waitFor();
+    await page.getByLabel('Summary counts').waitFor();
+    const afterOverviewDesktop = path.join(SCREENSHOT_DIR, 'after-overview-desktop.png');
+    await page.screenshot({ path: afterOverviewDesktop, fullPage: true });
+    results.screenshots.push(afterOverviewDesktop);
+    results.assertions.push('Overview leads with signature match panel and single summary line');
 
-    // Screen 2: Incident Intelligence
-    await page.getByRole('link', { name: 'Incident Intelligence' }).click();
+    // D) Incidents tab + Incident Detail side-by-side + highlighted shared terms
+    await page.getByRole('link', { name: 'Incidents', exact: true }).click();
     await page.getByRole('heading', { name: 'Incident intelligence' }).waitFor();
-    const incidentsShot = path.join(SCREENSHOT_DIR, '03-demo-incidents-desktop.png');
-    await page.screenshot({ path: incidentsShot, fullPage: true });
-    results.screenshots.push(incidentsShot);
-
-    // Screen 3: Incident Detail (click FIXTURE-13 -> should show FIXTURE-01 + DEMO-ACT-01/05)
     await page.getByRole('link', { name: 'FIXTURE-13' }).first().click();
-    await page.getByRole('heading', { name: 'Historical incident comparison' }).waitFor();
-    const detailText = await page.locator('body').innerText();
-    if (!detailText.includes('FIXTURE-01') || !detailText.includes('DEMO-ACT-01')) {
-      throw new Error('Incident detail for FIXTURE-13 did not show FIXTURE-01 and DEMO-ACT-01');
+    await page.getByTestId('side-by-side-comparison').waitFor();
+    const markCount = await page.locator('[data-testid="side-by-side-comparison"] mark').count();
+    if (markCount === 0) {
+      throw new Error('Expected highlighted shared terms (<mark>) in side-by-side comparison');
     }
-    results.assertions.push('Incident Detail FIXTURE-13 displays FIXTURE-01 match evidence and DEMO-ACT-01');
-    const detailShot = path.join(SCREENSHOT_DIR, '04-demo-incident-detail-desktop.png');
-    await page.screenshot({ path: detailShot, fullPage: true });
-    results.screenshots.push(detailShot);
+    const afterDetailDesktop = path.join(SCREENSHOT_DIR, 'after-detail-desktop.png');
+    await page.screenshot({ path: afterDetailDesktop, fullPage: true });
+    results.screenshots.push(afterDetailDesktop);
+    results.assertions.push(`Incident Detail shows side-by-side comparison with ${markCount} highlighted shared terms`);
 
-    // Screen 4: Remediation Tracking
-    await page.getByRole('link', { name: 'Remediation Tracking' }).click();
-    await page.getByRole('heading', { name: 'Remediation tracking' }).waitFor();
-    const remShot = path.join(SCREENSHOT_DIR, '05-demo-remediation-desktop.png');
-    await page.screenshot({ path: remShot, fullPage: true });
-    results.screenshots.push(remShot);
+    // E) Merged Remediation tab + sort/filter controls
+    await page.getByRole('link', { name: 'Remediation', exact: true }).click();
+    await page.getByRole('heading', { name: 'Remediation', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Sort remediation' }).waitFor();
+    await page.getByLabel('Service').waitFor();
+    const afterRemDesktop = path.join(SCREENSHOT_DIR, 'after-remediation-desktop.png');
+    await page.screenshot({ path: afterRemDesktop, fullPage: true });
+    results.screenshots.push(afterRemDesktop);
+    results.assertions.push('Merged Remediation view includes status, service, and age/recurrence sort controls');
 
-    // Screen 5: Reliability Debt
-    await page.getByRole('link', { name: 'Reliability Debt' }).click();
-    await page.getByRole('heading', { name: 'Reliability debt' }).waitFor();
-    const debtShot = path.join(SCREENSHOT_DIR, '06-demo-reliability-debt-desktop.png');
-    await page.screenshot({ path: debtShot, fullPage: true });
-    results.screenshots.push(debtShot);
-
-    // Screen 6: Rovo Assistant + execute deterministic action
-    await page.getByRole('link', { name: 'Rovo Assistant' }).click();
-    await page.getByRole('heading', { name: 'Rovo Assistant' }).waitFor();
-    await page.locator('#rovo-issue-key').fill('FIXTURE-13');
-    await page.getByRole('button', { name: 'Execute read-only action' }).click();
-    await page.getByLabel('Rovo action output JSON').waitFor();
-    const rovoJsonText = await page.getByLabel('Rovo action output JSON').innerText();
-    if (!rovoJsonText.includes('FIXTURE-01')) {
-      throw new Error('Rovo Assistant preview output missing FIXTURE-01');
+    // F) Assistant compact capabilities card
+    await page.getByRole('link', { name: 'Assistant', exact: true }).click();
+    await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor();
+    const executeBtnCount = await page
+      .getByRole('button', { name: 'Execute read-only action' })
+      .count();
+    if (executeBtnCount !== 0) {
+      throw new Error('Interactive Rovo execution form should be removed');
     }
-    results.assertions.push('Rovo Assistant preview returns live deterministic match FIXTURE-01');
-    const rovoShot = path.join(SCREENSHOT_DIR, '07-demo-rovo-desktop.png');
-    await page.screenshot({ path: rovoShot, fullPage: true });
-    results.screenshots.push(rovoShot);
+    results.assertions.push('Assistant shows compact read-only capabilities card with 0 execution form');
 
-    // Screen 7: Evaluation Laboratory
-    await page.getByRole('link', { name: 'Evaluation Laboratory' }).click();
-    await page.getByRole('heading', { name: 'Evaluation laboratory' }).waitFor();
-    const evalShot = path.join(SCREENSHOT_DIR, '08-demo-evaluation-desktop.png');
-    await page.screenshot({ path: evalShot, fullPage: true });
-    results.screenshots.push(evalShot);
+    // G) Evaluation honest labels
+    await page.getByRole('link', { name: 'Evaluation', exact: true }).click();
+    await page.getByRole('heading', { name: 'Evaluation', exact: true }).waitFor();
+    const evalText = await page.locator('body').innerText();
+    if (!evalText.includes('Regression suite on synthetic data')) {
+      throw new Error('Evaluation page missing "Regression suite on synthetic data" label');
+    }
+    if (!evalText.includes('No separate hold-out dataset exists yet.')) {
+      throw new Error('Evaluation page missing hold-out disclaimer');
+    }
+    results.assertions.push('Evaluation clearly labels regression suite on synthetic data + no hold-out disclaimer');
 
-    // Check horizontal overflow on desktop
+    // H) Dark Mode check (?mode=demo&theme=dark)
+    await page.goto(`${baseUrl}?mode=demo&theme=dark`, { waitUntil: 'networkidle' });
+    await page.getByTestId('signature-match-panel').waitFor();
+    const darkState = await page.evaluate(() => ({
+      colorMode: document.documentElement.dataset.colorMode,
+      bg: getComputedStyle(document.body).backgroundColor,
+    }));
+    if (darkState.colorMode !== 'dark') {
+      throw new Error(`Expected data-color-mode="dark", got ${darkState.colorMode}`);
+    }
+    const afterDarkOverview = path.join(SCREENSHOT_DIR, 'after-overview-dark-desktop.png');
+    await page.screenshot({ path: afterDarkOverview, fullPage: true });
+    results.screenshots.push(afterDarkOverview);
+    results.assertions.push(`Dark mode active (${darkState.colorMode}, bg=${darkState.bg})`);
+
     const desktopOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
     results.overflowChecks.push({ viewport: '1440x900', overflow: desktopOverflow });
-
     await desktopCtx.close();
 
-    // 2. Tablet (768x1024) check + screenshot
+    // 2. Tablet (768x1024) overflow check
     const tabletCtx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
     const tabletPage = await tabletCtx.newPage();
     await tabletPage.goto(`${baseUrl}?mode=demo`, { waitUntil: 'networkidle' });
-    await tabletPage.getByTestId('demo-data-banner').waitFor();
+    await tabletPage.getByTestId('signature-match-panel').waitFor();
     const tabletOverflow = await tabletPage.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
     results.overflowChecks.push({ viewport: '768x1024', overflow: tabletOverflow });
-    const tabletShot = path.join(SCREENSHOT_DIR, '09-demo-overview-tablet.png');
-    await tabletPage.screenshot({ path: tabletShot, fullPage: true });
-    results.screenshots.push(tabletShot);
     await tabletCtx.close();
 
-    // 3. Mobile (390x844) check + screenshot + drawer toggle test
+    // 3. Mobile (390x844) checks + required screenshots (Overview, Detail, Remediation)
     const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const mobilePage = await mobileCtx.newPage();
     await mobilePage.goto(`${baseUrl}?mode=demo`, { waitUntil: 'networkidle' });
-    await mobilePage.getByTestId('demo-data-banner').waitFor();
-    const mobileOverflow = await mobilePage.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    results.overflowChecks.push({ viewport: '390x844', overflow: mobileOverflow });
-    const mobileShot = path.join(SCREENSHOT_DIR, '10-demo-overview-mobile.png');
-    await mobilePage.screenshot({ path: mobileShot, fullPage: true });
-    results.screenshots.push(mobileShot);
+    await mobilePage.getByTestId('signature-match-panel').waitFor();
+    results.overflowChecks.push({
+      viewport: '390x844 (overview)',
+      overflow: await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+    const afterOverviewMobile = path.join(SCREENSHOT_DIR, 'after-overview-mobile.png');
+    await mobilePage.screenshot({ path: afterOverviewMobile, fullPage: true });
+    results.screenshots.push(afterOverviewMobile);
 
-    await mobilePage.getByRole('button', { name: 'Open navigation menu' }).click();
-    await mobilePage.getByRole('link', { name: 'Reliability Debt' }).click();
-    await mobilePage.getByRole('heading', { name: 'Reliability debt' }).waitFor();
-    const mobileDebtShot = path.join(SCREENSHOT_DIR, '11-demo-debt-mobile.png');
-    await mobilePage.screenshot({ path: mobileDebtShot, fullPage: true });
-    results.screenshots.push(mobileDebtShot);
+    await mobilePage.goto(`${baseUrl}?mode=demo&route=/incidents/FIXTURE-13`, {
+      waitUntil: 'networkidle',
+    });
+    await mobilePage.getByTestId('side-by-side-comparison').waitFor();
+    results.overflowChecks.push({
+      viewport: '390x844 (detail)',
+      overflow: await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+    const afterDetailMobile = path.join(SCREENSHOT_DIR, 'after-detail-mobile.png');
+    await mobilePage.screenshot({ path: afterDetailMobile, fullPage: true });
+    results.screenshots.push(afterDetailMobile);
+
+    await mobilePage.goto(`${baseUrl}?mode=demo&route=/remediation`, {
+      waitUntil: 'networkidle',
+    });
+    await mobilePage.getByRole('heading', { name: 'Remediation', exact: true }).waitFor();
+    results.overflowChecks.push({
+      viewport: '390x844 (remediation)',
+      overflow: await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+    const afterRemMobile = path.join(SCREENSHOT_DIR, 'after-remediation-mobile.png');
+    await mobilePage.screenshot({ path: afterRemMobile, fullPage: true });
+    results.screenshots.push(afterRemMobile);
     await mobileCtx.close();
 
     if (results.consoleErrors.length > 0) {

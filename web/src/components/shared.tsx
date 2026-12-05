@@ -97,7 +97,7 @@ export function JiraExternalLink({
       target="_blank"
       rel="noopener noreferrer"
       onClick={handleOpen}
-      className="inline-flex items-center gap-1 rounded border border-borderHairline bg-surface px-1.5 py-0.5 font-mono text-xs font-medium text-accent hover:border-blue-300 hover:bg-accentSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="inline-flex items-center gap-1 rounded border border-borderHairline bg-surface px-1.5 py-0.5 font-mono text-xs font-medium text-accent hover:border-accentBorder hover:bg-accentSoft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       {issueKey}
       <ArrowUpRight className="h-3 w-3" aria-hidden="true" />

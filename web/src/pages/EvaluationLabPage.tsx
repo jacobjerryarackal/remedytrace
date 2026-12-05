@@ -59,19 +59,19 @@ export function EvaluationLabPage({ snapshot }: { snapshot: WorkspaceSnapshot })
       delta: '-',
     },
     {
-      metric: 'Top-1 Retrieval Accuracy',
+      metric: 'Top-1 Match Rate (Regression)',
       engine: fmtPct(ev.engineMetrics.top1RetrievalAccuracy),
       baseline: fmtPct(ev.baselineMetrics.top1RetrievalAccuracy),
       delta: fmtDelta(ev.comparison.top1AccuracyDelta),
     },
     {
-      metric: 'Top-2 Retrieval Accuracy',
+      metric: 'Top-2 Match Rate (Regression)',
       engine: fmtPct(ev.engineMetrics.top2RetrievalAccuracy),
       baseline: fmtPct(ev.baselineMetrics.top2RetrievalAccuracy),
       delta: fmtDelta(ev.comparison.top2AccuracyDelta),
     },
     {
-      metric: 'No-Match Accuracy',
+      metric: 'No-Match Specificity (Regression)',
       engine: fmtPct(ev.engineMetrics.noMatchAccuracy),
       baseline: fmtPct(ev.baselineMetrics.noMatchAccuracy),
       delta: fmtDelta(ev.comparison.noMatchAccuracyDelta),
@@ -88,14 +88,24 @@ export function EvaluationLabPage({ snapshot }: { snapshot: WorkspaceSnapshot })
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-borderHairline pb-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">Evaluation laboratory</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">Evaluation</h1>
           <p className="mt-1 max-w-2xl text-sm text-inkMuted">
-            Reproducible offline benchmark over golden synthetic corpus{' '}
-            <span className="font-mono text-ink">{ev.datasetName}</span>. Synthetic evaluation
-            results are kept separate from live site performance.
+            Regression suite on synthetic data (<code className="font-mono text-ink">{ev.datasetName}</code>
+            ). Measures deterministic behavior on curated fixtures, not general production accuracy.
           </p>
         </div>
-        <Badge variant="warning">Offline synthetic benchmark</Badge>
+        <Badge variant="warning">Regression suite on synthetic data</Badge>
+      </div>
+
+      {/* Explicit Hold-Out Boundary Notice */}
+      <div
+        role="note"
+        className="rounded-md border border-warnBorder bg-warnBg px-4 py-3 text-xs leading-relaxed text-warnText"
+      >
+        <strong className="font-semibold">Scope boundary:</strong> No separate hold-out dataset
+        exists yet. All metrics below are regression suite results on synthetic data ({ev.fixtureCount}{' '}
+        fixtures, {ev.trueRepeatPairCount} repeat pairs, {ev.decoyCount} decoys) and do not
+        establish real-world accuracy outside these test fixtures.
       </div>
 
       {/* Corpus & Methodology Strip */}
@@ -129,7 +139,9 @@ export function EvaluationLabPage({ snapshot }: { snapshot: WorkspaceSnapshot })
       {/* Engine vs Baseline Comparison */}
       <section className="overflow-hidden rounded-md border border-borderHairline bg-surface">
         <div className="border-b border-borderHairline px-4 py-3">
-          <h2 className="text-sm font-semibold text-ink">Engine vs keyword baseline</h2>
+          <h2 className="text-sm font-semibold text-ink">
+            Regression suite on synthetic data — Engine vs keyword baseline
+          </h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
@@ -164,7 +176,7 @@ export function EvaluationLabPage({ snapshot }: { snapshot: WorkspaceSnapshot })
       {/* Per-Case Outcomes */}
       <section className="overflow-hidden rounded-md border border-borderHairline bg-surface">
         <div className="border-b border-borderHairline px-4 py-3">
-          <h2 className="text-sm font-semibold text-ink">Per-case benchmark matrix</h2>
+          <h2 className="text-sm font-semibold text-ink">Per-case regression matrix</h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
@@ -220,11 +232,13 @@ export function EvaluationLabPage({ snapshot }: { snapshot: WorkspaceSnapshot })
 
       {/* Methodology & Definitions */}
       <section className="rounded-md border border-borderHairline bg-surface p-5">
-        <h2 className="text-sm font-semibold text-ink">Dataset and benchmark methodology</h2>
+        <h2 className="text-sm font-semibold text-ink">Dataset and regression methodology</h2>
         <p className="mt-1.5 text-sm text-inkMuted">
-          Ground-truth fixture labels are stripped via <code className="font-mono">toRuntimeIncident()</code>{' '}
-          before running either matcher. Negative cases include a sparse ticket (FIXTURE-21), generic
-          boilerplate (FIXTURE-22), and unrelated components/mechanisms (FIXTURE-24, FIXTURE-25).
+          Ground-truth fixture labels are stripped via{' '}
+          <code className="font-mono">toRuntimeIncident()</code> before running either matcher.
+          Negative cases include a sparse ticket (FIXTURE-21), generic boilerplate (FIXTURE-22), and
+          unrelated components/mechanisms (FIXTURE-24, FIXTURE-25). No separate hold-out dataset
+          exists yet.
         </p>
         <dl className="mt-4 grid grid-cols-1 gap-3 border-t border-borderHairline pt-4 text-xs sm:grid-cols-2">
           {Object.entries(ev.metricDefinitions).map(([name, definition]) => (

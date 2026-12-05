@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { WorkspaceSnapshot } from '@core/workspace-types';
+import {
+  extractSharedEvidenceTerms,
+  splitTextByHighlightTerms,
+} from '@core/workspace-view-helpers';
 import { Badge } from '@/components/ui/badge';
 import {
   ActionStatusBadge,
@@ -10,6 +14,26 @@ import {
   TierBadge,
   formatShortDate,
 } from '@/components/shared';
+
+function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
+  const segments = useMemo(() => splitTextByHighlightTerms(text, terms), [text, terms]);
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.highlighted ? (
+          <mark
+            key={idx}
+            className="rounded-sm border border-markBorder bg-markBg px-0.5 font-medium text-markText"
+          >
+            {seg.text}
+          </mark>
+        ) : (
+          <React.Fragment key={idx}>{seg.text}</React.Fragment>
+        ),
+      )}
+    </>
+  );
+}
 
 export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
   const { issueKey } = useParams<{ issueKey: string }>();
@@ -20,6 +44,12 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
     snapshot.incidents.find((i) => i.key.toUpperCase() === decodedKey.toUpperCase()) ??
     snapshot.incidents[0];
 
+  const [selectedMatchIdx, setSelectedMatchIdx] = useState(0);
+
+  useEffect(() => {
+    setSelectedMatchIdx(0);
+  }, [incident?.key]);
+
   if (!incident) {
     return (
       <div className="space-y-4">
@@ -28,7 +58,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
           className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          Back to Incident Intelligence
+          Back to Incidents
         </Link>
         <EmptyStatePanel
           title="No incident selected"
@@ -41,9 +71,21 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
   }
 
   const { analysis } = incident;
+  const activeMatch = analysis.matches[selectedMatchIdx] ?? analysis.matches[0] ?? null;
+  const historicalRecord = activeMatch
+    ? snapshot.incidents.find(
+        (item) => item.key.toUpperCase() === activeMatch.historicalIssueKey.toUpperCase(),
+      ) ?? null
+    : null;
+
+  const sharedTerms = useMemo(
+    () => (activeMatch ? extractSharedEvidenceTerms(activeMatch.evidence.signals) : []),
+    [activeMatch],
+  );
 
   return (
     <div className="space-y-6">
+      {/* Header & Incident Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borderHairline pb-4">
         <div className="space-y-1.5">
           <Link
@@ -51,9 +93,9 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
             className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Back to Incident Intelligence
+            Back to Incidents
           </Link>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <JiraExternalLink
               issueKey={incident.key}
               issueUrl={incident.issueUrl}
@@ -64,7 +106,13 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
             </Badge>
             <Badge variant="neutral">{incident.status ?? 'Unknown status'}</Badge>
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">{incident.summary}</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">
+            {sharedTerms.length > 0 ? (
+              <HighlightedText text={incident.summary} terms={sharedTerms} />
+            ) : (
+              incident.summary
+            )}
+          </h1>
         </div>
 
         <div className="flex items-center gap-2">
@@ -86,54 +134,48 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
         </div>
       </div>
 
-      {/* Context Metadata Grid */}
-      <section className="rounded-md border border-borderHairline bg-surface p-5">
-        <h2 className="text-sm font-semibold text-ink">Incident context</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-inkMuted">
-          {incident.description ?? 'No description provided on this Jira issue.'}
-        </p>
-
-        <dl className="mt-4 grid grid-cols-1 gap-4 border-t border-borderHairline pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <dt className="text-inkSubtle">Issue type</dt>
-            <dd className="mt-0.5 font-medium text-ink">{incident.issueType ?? 'Not specified'}</dd>
-          </div>
-          <div>
-            <dt className="text-inkSubtle">Service / Components</dt>
-            <dd className="mt-0.5 font-mono text-ink">
-              {incident.components.length > 0 ? incident.components.join(', ') : 'None assigned'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-inkSubtle">Labels</dt>
-            <dd className="mt-0.5 font-mono text-ink">
-              {incident.labels.length > 0 ? incident.labels.join(', ') : 'None'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-inkSubtle">Created / Evaluated</dt>
-            <dd className="mt-0.5 font-mono tabular-nums text-ink">
-              {formatShortDate(incident.created)} · {analysis.assessment.evaluatedCandidateCount}{' '}
-              candidates
-            </dd>
-          </div>
-        </dl>
-
-        {analysis.limitations.length > 0 && (
-          <div className="mt-4 rounded border border-warnBorder bg-warnBg px-3 py-2 text-xs text-warnText">
-            Missing-data notice: {analysis.limitations.join(' ')}
-          </div>
-        )}
-      </section>
-
-      {/* Historical Incident Comparison + Linked Corrective Actions */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold text-ink">Historical incident comparison</h2>
-          <span className="text-xs text-inkSubtle">{analysis.assessment.nonCausationNote}</span>
+      {analysis.limitations.length > 0 && (
+        <div className="rounded border border-warnBorder bg-warnBg px-3.5 py-2.5 text-xs text-warnText">
+          Missing-data notice: {analysis.limitations.join(' ')}
         </div>
+      )}
 
-        {analysis.matches.length === 0 ? (
+      {!activeMatch ? (
+        <div className="space-y-4">
+          <section className="rounded-md border border-borderHairline bg-surface p-5">
+            <h2 className="text-sm font-semibold text-ink">Incident context</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-inkMuted">
+              {incident.description ?? 'No description provided on this Jira issue.'}
+            </p>
+            <dl className="mt-4 grid grid-cols-1 gap-4 border-t border-borderHairline pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <dt className="text-inkSubtle">Issue type</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {incident.issueType ?? 'Not specified'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-inkSubtle">Service / Components</dt>
+                <dd className="mt-0.5 font-mono text-ink">
+                  {incident.components.length > 0 ? incident.components.join(', ') : 'None assigned'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-inkSubtle">Labels</dt>
+                <dd className="mt-0.5 font-mono text-ink">
+                  {incident.labels.length > 0 ? incident.labels.join(', ') : 'None'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-inkSubtle">Created / Evaluated</dt>
+                <dd className="mt-0.5 font-mono tabular-nums text-ink">
+                  {formatShortDate(incident.created)} · {analysis.assessment.evaluatedCandidateCount}{' '}
+                  candidates
+                </dd>
+              </div>
+            </dl>
+          </section>
+
           <EmptyStatePanel
             title="No reliable historical match found"
             description={
@@ -141,126 +183,319 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
               'No eligible historical incident exceeded confidence thresholds.'
             }
           />
-        ) : (
-          analysis.matches.map((match) => (
-            <article
-              key={match.historicalIssueKey}
-              className="rounded-md border border-borderHairline bg-surface"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borderHairline px-5 py-3.5">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <JiraExternalLink
-                    issueKey={match.historicalIssueKey}
-                    issueUrl={match.historicalIssueUrl}
-                    isSyntheticDemo={incident.isSyntheticDemo}
-                  />
-                  <TierBadge tier={match.tier} />
-                  <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-                    Score {match.score.toFixed(4)}
-                  </span>
-                  <Badge variant="neutral">{match.status ?? 'Unknown'}</Badge>
-                  <span className="font-mono text-xs text-inkSubtle">
-                    Created {formatShortDate(match.created)}
-                  </span>
+        </div>
+      ) : (
+        <section aria-label="Historical incident comparison" className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-ink">Historical incident comparison</h2>
+              {analysis.matches.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Matched candidates">
+                  {analysis.matches.map((candidate, idx) => (
+                    <button
+                      key={candidate.historicalIssueKey}
+                      type="button"
+                      onClick={() => setSelectedMatchIdx(idx)}
+                      aria-pressed={idx === selectedMatchIdx}
+                      className={`rounded border px-2 py-1 font-mono text-xs font-medium transition-colors ${
+                        idx === selectedMatchIdx
+                          ? 'border-accent bg-accentSoft text-accent'
+                          : 'border-borderHairline bg-surface text-inkMuted hover:text-ink'
+                      }`}
+                    >
+                      {candidate.historicalIssueKey} ({candidate.score.toFixed(2)})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <span className="text-xs text-inkSubtle">{analysis.assessment.nonCausationNote}</span>
+          </div>
+
+          {sharedTerms.length > 0 && (
+            <p className="text-xs text-inkMuted">
+              Highlighted shared terms:{' '}
+              <span className="font-mono text-ink">{sharedTerms.slice(0, 10).join(', ')}</span>
+            </p>
+          )}
+
+          {/* Side-by-Side Comparison */}
+          <div
+            data-testid="side-by-side-comparison"
+            className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+          >
+            {/* Current Incident Column */}
+            <article className="flex flex-col justify-between rounded-md border border-borderHairline bg-surface p-5">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderHairline pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                      Current incident
+                    </span>
+                    <JiraExternalLink
+                      issueKey={incident.key}
+                      issueUrl={incident.issueUrl}
+                      isSyntheticDemo={incident.isSyntheticDemo}
+                    />
+                  </div>
+                  <Badge variant="neutral">{incident.status ?? 'Unknown'}</Badge>
                 </div>
 
-                <Link
-                  to={`/incidents/${encodeURIComponent(match.historicalIssueKey)}`}
-                  className="text-xs font-medium text-accent hover:underline"
-                >
-                  Inspect historical record
-                </Link>
-              </div>
-
-              <div className="space-y-4 p-5">
-                <p className="text-sm font-medium text-ink">{match.summary}</p>
-
-                {/* Evidence Signals */}
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
-                    Evidence supporting the match
-                  </h3>
-                  <ul className="mt-2 space-y-1.5 text-sm text-inkMuted">
-                    {match.evidence.signals.map((sig, idx) => (
-                      <li
-                        key={`${sig.kind}-${idx}`}
-                        className="flex flex-wrap items-baseline justify-between gap-2 rounded border border-borderHairline bg-canvas px-3 py-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-medium text-ink">{sig.label}:</span> {sig.detail}
-                        </div>
-                        <span className="font-mono tabular-nums text-inkSubtle">
-                          +{sig.weightedContribution.toFixed(4)} (w={sig.weight.toFixed(2)})
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                  {match.evidence.missingDataLimitations.length > 0 && (
-                    <p className="mt-2 text-xs text-warnText">
-                      Limitations: {match.evidence.missingDataLimitations.join(' ')}
-                    </p>
-                  )}
-                </div>
-
-                {/* Linked Corrective Actions */}
-                <div className="border-t border-borderHairline pt-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
-                    Linked corrective actions ({match.historicalIssueKey})
-                  </h3>
-
-                  {match.correctiveActions.length === 0 ? (
-                    <p className="mt-2 text-sm text-inkMuted">{match.correctiveActionsMessage}</p>
+                <h3 className="mt-3 text-sm font-semibold text-ink">
+                  <HighlightedText text={incident.summary} terms={sharedTerms} />
+                </h3>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-inkMuted">
+                  {incident.description ? (
+                    <HighlightedText text={incident.description} terms={sharedTerms} />
                   ) : (
-                    <div className="mt-2 overflow-x-auto rounded border border-borderHairline">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-borderHairline bg-surfaceSubtle font-medium text-inkMuted">
-                            <th className="px-3 py-2">Action</th>
-                            <th className="px-3 py-2">Summary</th>
-                            <th className="px-3 py-2">Status</th>
-                            <th className="px-3 py-2">Assignee</th>
-                            <th className="px-3 py-2">Due date</th>
-                            <th className="px-3 py-2">Jira relationship</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-borderHairline">
-                          {match.correctiveActions.map((act) => (
-                            <tr key={act.issueKey}>
-                              <td className="whitespace-nowrap px-3 py-2">
-                                <JiraExternalLink
-                                  issueKey={act.issueKey}
-                                  issueUrl={act.issueUrl}
-                                  isSyntheticDemo={incident.isSyntheticDemo}
-                                />
-                              </td>
-                              <td className="px-3 py-2 text-ink">{act.summary}</td>
-                              <td className="whitespace-nowrap px-3 py-2">
-                                <ActionStatusBadge
-                                  classification={act.classification}
-                                  isOverdue={act.isOverdue}
-                                />
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
-                                {act.assignee ?? 'Unassigned'}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 font-mono tabular-nums text-inkMuted">
-                                {formatShortDate(act.dueDate)}
-                              </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
-                                {act.relationshipType} → {act.linkedHistoricalIncidentKey}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    'No description provided on this Jira issue.'
                   )}
-                </div>
+                </p>
               </div>
+
+              <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borderHairline pt-3 text-xs">
+                <div>
+                  <dt className="text-inkSubtle">Service / Components</dt>
+                  <dd className="mt-0.5 font-mono text-ink">
+                    {incident.components.length > 0 ? incident.components.join(', ') : 'None'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-inkSubtle">Created</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-ink">
+                    {formatShortDate(incident.created)}
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-inkSubtle">Labels</dt>
+                  <dd className="mt-0.5 font-mono text-ink">
+                    {incident.labels.length > 0 ? incident.labels.join(', ') : 'None'}
+                  </dd>
+                </div>
+              </dl>
             </article>
-          ))
-        )}
-      </section>
+
+            {/* Matched Historical Incident Column */}
+            <article className="flex flex-col justify-between rounded-md border border-borderStrong bg-surface p-5">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderHairline pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-inkSubtle">
+                      Matched earlier incident
+                    </span>
+                    <JiraExternalLink
+                      issueKey={activeMatch.historicalIssueKey}
+                      issueUrl={activeMatch.historicalIssueUrl}
+                      isSyntheticDemo={incident.isSyntheticDemo}
+                    />
+                    <TierBadge tier={activeMatch.tier} />
+                  </div>
+                  <Link
+                    to={`/incidents/${encodeURIComponent(activeMatch.historicalIssueKey)}`}
+                    className="text-xs font-medium text-accent hover:underline"
+                  >
+                    Open record
+                  </Link>
+                </div>
+
+                <h3 className="mt-3 text-sm font-semibold text-ink">
+                  <HighlightedText text={activeMatch.summary} terms={sharedTerms} />
+                </h3>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-inkMuted">
+                  {historicalRecord?.description ? (
+                    <HighlightedText text={historicalRecord.description} terms={sharedTerms} />
+                  ) : (
+                    'Historical incident description unavailable outside current retrieval summary.'
+                  )}
+                </p>
+              </div>
+
+              <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-borderHairline pt-3 text-xs">
+                <div>
+                  <dt className="text-inkSubtle">Service / Components</dt>
+                  <dd className="mt-0.5 font-mono text-ink">
+                    {historicalRecord && historicalRecord.components.length > 0
+                      ? historicalRecord.components.join(', ')
+                      : 'See evidence'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-inkSubtle">Created · Score</dt>
+                  <dd className="mt-0.5 font-mono tabular-nums text-ink">
+                    {formatShortDate(activeMatch.created)} · {activeMatch.score.toFixed(4)}
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-inkSubtle">Labels</dt>
+                  <dd className="mt-0.5 font-mono text-ink">
+                    {historicalRecord && historicalRecord.labels.length > 0
+                      ? historicalRecord.labels.join(', ')
+                      : 'None'}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+
+          {/* Evidence Signals with Exact Weights */}
+          <div className="rounded-md border border-borderHairline bg-surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+                Evidence signals and exact weights
+              </h3>
+              <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+                Total score: {activeMatch.score.toFixed(4)}
+              </span>
+            </div>
+
+            {/* Mobile Signal Cards */}
+            <div className="mt-3 space-y-2 md:hidden">
+              {activeMatch.evidence.signals.map((sig, idx) => (
+                <div
+                  key={`${sig.kind}-m-${idx}`}
+                  className="rounded border border-borderHairline bg-canvas p-3 text-xs"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-medium text-ink">{sig.label}</span>
+                    <span className="font-mono font-semibold tabular-nums text-accent">
+                      +{sig.weightedContribution.toFixed(4)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-inkMuted">{sig.detail}</p>
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-inkSubtle">
+                    Raw {sig.rawScore.toFixed(2)} · Weight {sig.weight.toFixed(2)}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Signal Table */}
+            <div className="mt-3 hidden overflow-x-auto rounded border border-borderHairline md:block">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-borderHairline bg-surfaceSubtle font-medium text-inkMuted">
+                    <th className="px-3 py-2">Signal</th>
+                    <th className="px-3 py-2">Observed evidence</th>
+                    <th className="px-3 py-2 text-right">Raw score</th>
+                    <th className="px-3 py-2 text-right">Weight</th>
+                    <th className="px-3 py-2 text-right">Contribution</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-borderHairline">
+                  {activeMatch.evidence.signals.map((sig, idx) => (
+                    <tr key={`${sig.kind}-${idx}`}>
+                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink">
+                        {sig.label}
+                      </td>
+                      <td className="px-3 py-2 text-inkMuted">{sig.detail}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-inkMuted">
+                        {sig.rawScore.toFixed(2)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-ink">
+                        {sig.weight.toFixed(2)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold tabular-nums text-accent">
+                        +{sig.weightedContribution.toFixed(4)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {activeMatch.evidence.missingDataLimitations.length > 0 && (
+              <p className="mt-2.5 text-xs text-warnText">
+                Limitations: {activeMatch.evidence.missingDataLimitations.join(' ')}
+              </p>
+            )}
+          </div>
+
+          {/* Linked Corrective Actions */}
+          <div className="rounded-md border border-borderHairline bg-surface p-5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+              Linked corrective actions ({activeMatch.historicalIssueKey})
+            </h3>
+
+            {activeMatch.correctiveActions.length === 0 ? (
+              <p className="mt-2 text-sm text-inkMuted">{activeMatch.correctiveActionsMessage}</p>
+            ) : (
+              <>
+                <div className="mt-3 space-y-2.5 md:hidden">
+                {activeMatch.correctiveActions.map((act) => (
+                  <div
+                    key={`${act.issueKey}-m`}
+                    className="rounded border border-borderHairline bg-canvas p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <JiraExternalLink
+                        issueKey={act.issueKey}
+                        issueUrl={act.issueUrl}
+                        isSyntheticDemo={incident.isSyntheticDemo}
+                      />
+                      <ActionStatusBadge
+                        classification={act.classification}
+                        isOverdue={act.isOverdue}
+                      />
+                    </div>
+                    <p className="mt-2 font-medium text-ink">{act.summary}</p>
+                    <p className="mt-1.5 text-inkMuted">
+                      Owner: {act.assignee ?? 'Unassigned'} · Due: {formatShortDate(act.dueDate)}
+                    </p>
+                    <p className="mt-0.5 text-inkSubtle">
+                      {act.relationshipType} → {act.linkedHistoricalIncidentKey}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 hidden overflow-x-auto rounded border border-borderHairline md:block">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-borderHairline bg-surfaceSubtle font-medium text-inkMuted">
+                      <th className="px-3 py-2">Action</th>
+                      <th className="px-3 py-2">Summary</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Assignee</th>
+                      <th className="px-3 py-2">Due date</th>
+                      <th className="px-3 py-2">Jira relationship</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-borderHairline">
+                    {activeMatch.correctiveActions.map((act) => (
+                      <tr key={act.issueKey}>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <JiraExternalLink
+                            issueKey={act.issueKey}
+                            issueUrl={act.issueUrl}
+                            isSyntheticDemo={incident.isSyntheticDemo}
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-ink">{act.summary}</td>
+                        <td className="whitespace-nowrap px-3 py-2">
+                          <ActionStatusBadge
+                            classification={act.classification}
+                            isOverdue={act.isOverdue}
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
+                          {act.assignee ?? 'Unassigned'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-mono tabular-nums text-inkMuted">
+                          {formatShortDate(act.dueDate)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
+                          {act.relationshipType} → {act.linkedHistoricalIncidentKey}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
