@@ -1,9 +1,15 @@
 import {
+  REMEDYTRACE_ESCALATION_PROPERTY_KEY,
+  validateEscalationCandidateForIncident,
+  type DiscoveredEscalationIssue,
+} from './escalation-signature';
+import {
   CORRECTIVE_ACTION_FETCH_FIELDS,
   extractExplicitIssueRelationships,
   resolveLinkedCorrectiveActions,
   type DiscoveredCorrectiveAction,
 } from './corrective-actions';
+export type { DiscoveredEscalationIssue };
 import {
   buildBoundedIncidentSearchJql,
   classifyIncidentEligibility,
@@ -100,6 +106,8 @@ export interface LiveIssueAnalysis {
   matches: LiveMatchedHistoricalIncident[];
   noMatchExplanation: string | null;
   limitations: string[];
+  existingEscalation?: DiscoveredEscalationIssue | null;
+  existingEscalations?: DiscoveredEscalationIssue[];
 }
 
 export interface GlobalIncidentMatchRow {
@@ -170,12 +178,18 @@ function buildBrowseUrl(issueKey: string): string {
   return `/browse/${encodeURIComponent(issueKey)}`;
 }
 
+const ESCALATION_DISCOVERY_FIELDS = [
+  ...CORRECTIVE_ACTION_FETCH_FIELDS,
+  'issuelinks',
+] as const;
+
 async function resolveActionsForHistoricalMatches(options: {
   matchedRawByKey: ReadonlyMap<string, RawJiraIssue>;
   matchedKeys: readonly string[];
   dataSource: JiraReadDataSource;
   eligibilityConfig: IncidentEligibilityConfig;
   nowIso?: string;
+  fetchedLinkedOut?: Map<string, RawJiraIssue>;
 }): Promise<
   Map<
     string,
@@ -208,6 +222,12 @@ async function resolveActionsForHistoricalMatches(options: {
         )
       : new Map<string, RawJiraIssue>();
 
+  if (options.fetchedLinkedOut) {
+    for (const [key, val] of fetchedLinked.entries()) {
+      options.fetchedLinkedOut.set(key.toUpperCase(), val);
+    }
+  }
+
   const result = new Map<
     string,
     {
@@ -239,6 +259,141 @@ async function resolveActionsForHistoricalMatches(options: {
   }
 
   return result;
+}
+
+async function discoverExistingEscalationsForAnalysis(options: {
+  rawCurrent: RawJiraIssue;
+  currentIncident: Incident;
+  matches: readonly LiveMatchedHistoricalIncident[];
+  rawByKey: ReadonlyMap<string, RawJiraIssue>;
+  fetchedLinkedByKey: ReadonlyMap<string, RawJiraIssue>;
+  dataSource: JiraReadDataSource;
+  eligibilityConfig: IncidentEligibilityConfig;
+  limitations: string[];
+}): Promise<DiscoveredEscalationIssue[]> {
+  const currentKey = options.currentIncident.key.trim().toUpperCase();
+  const currentProjectKey = options.currentIncident.project?.key?.trim().toUpperCase() || null;
+  const matchedHistoricalKeys = new Set(
+    options.matches.map((m) => m.historicalIssueKey.trim().toUpperCase()),
+  );
+  if (matchedHistoricalKeys.size === 0 || !currentProjectKey) {
+    return [];
+  }
+
+  const discovered: DiscoveredEscalationIssue[] = [];
+  const seenKeys = new Set<string>();
+  const addIfValid = (
+    rawCandidate: unknown,
+    basis: DiscoveredEscalationIssue['discoveryBasis'],
+    requireRelationshipOrLabel: boolean,
+  ) => {
+    const validated = validateEscalationCandidateForIncident({
+      rawIssue: rawCandidate,
+      currentIncidentKey: currentKey,
+      currentProjectKey,
+      matchedHistoricalKeys,
+      discoveryBasis: basis,
+      requireRelationshipOrLabel,
+      eligibilityConfig: options.eligibilityConfig,
+    });
+    if (validated && !seenKeys.has(validated.issueKey)) {
+      seenKeys.add(validated.issueKey);
+      discovered.push(validated);
+    }
+  };
+
+  // 1. Prefer inspecting Jira issue links already returned on the current incident
+  const currentLinks = extractExplicitIssueRelationships(options.rawCurrent);
+  const linkCandidateKeys = Array.from(
+    new Set(
+      currentLinks
+        .map((rel) => rel.key.trim().toUpperCase())
+        .filter((k) => k !== currentKey && !matchedHistoricalKeys.has(k)),
+    ),
+  );
+
+  const missingLinkKeys: string[] = [];
+  const reusedCandidates: RawJiraIssue[] = [];
+  for (const key of linkCandidateKeys) {
+    const known =
+      options.fetchedLinkedByKey.get(key) ?? options.rawByKey.get(key) ?? null;
+    if (known) {
+      reusedCandidates.push(known);
+    } else {
+      missingLinkKeys.push(key);
+    }
+  }
+
+  const fetchedCurrentLinks =
+    missingLinkKeys.length > 0
+      ? await options.dataSource.fetchIssuesByKeys(
+          missingLinkKeys,
+          ESCALATION_DISCOVERY_FIELDS,
+        )
+      : new Map<string, RawJiraIssue>();
+
+  for (const rawCand of reusedCandidates) {
+    addIfValid(rawCand, 'issue-link', false);
+  }
+  for (const rawCand of fetchedCurrentLinks.values()) {
+    addIfValid(rawCand, 'issue-link', false);
+  }
+
+  // 2. Check Jira issue property pointer on rawCurrent (strongly consistent across tabs)
+  const rawProps = (options.rawCurrent as { properties?: Record<string, unknown> }).properties;
+  const propValue = rawProps?.[REMEDYTRACE_ESCALATION_PROPERTY_KEY] as
+    | { escalationIssueKey?: unknown }
+    | undefined;
+  const propKey =
+    typeof propValue?.escalationIssueKey === 'string'
+      ? propValue.escalationIssueKey.trim().toUpperCase()
+      : '';
+  if (propKey && !seenKeys.has(propKey)) {
+    const cached =
+      options.fetchedLinkedByKey.get(propKey) ??
+      fetchedCurrentLinks.get(propKey) ??
+      options.rawByKey.get(propKey);
+    if (cached) {
+      addIfValid(cached, 'issue-property', true);
+    } else {
+      try {
+        const fetchedProp = await options.dataSource.fetchIssuesByKeys(
+          [propKey],
+          ESCALATION_DISCOVERY_FIELDS,
+        );
+        const target = fetchedProp.get(propKey) ?? Array.from(fetchedProp.values())[0];
+        if (target) {
+          addIfValid(target, 'issue-property', true);
+        }
+      } catch {
+        // Fallback JQL below still verifies existing escalations safely
+      }
+    }
+  }
+
+  // 3. Fallback: bounded, permission-aware JQL lookup if no verified escalation was found via links/property
+  if (discovered.length === 0) {
+    const safeProject = currentProjectKey.replace(/"/g, '\\"');
+    const escalationJql = `project = "${safeProject}" AND created >= -365d AND (labels = "remedytrace-escalation" OR summary ~ "Escalation") ORDER BY created DESC`;
+    try {
+      const searchResult = await options.dataSource.searchIssues({
+        jql: escalationJql,
+        fields: ESCALATION_DISCOVERY_FIELDS,
+        maxResults: LIVE_HISTORY_MAX_RESULTS,
+        maxPages: 1,
+      });
+      for (const item of searchResult.issues) {
+        addIfValid(item, 'jql-fallback', true);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected Jira search failure.';
+      options.limitations.push(
+        `Fallback existing-escalation lookup for ${currentKey} did not complete: ${msg}`,
+      );
+    }
+  }
+
+  return discovered;
 }
 
 export const LIVE_CANDIDATE_FIELDS = [
@@ -302,6 +457,8 @@ export async function analyzeLiveJiraIssue(options: {
       matches: [],
       noMatchExplanation: eligibility.reason,
       limitations: [...eligibility.warnings],
+      existingEscalation: null,
+      existingEscalations: [],
     };
   }
 
@@ -381,6 +538,8 @@ export async function analyzeLiveJiraIssue(options: {
       matches: [],
       noMatchExplanation: `No earlier eligible historical incidents were found before ${currentIncident.key} in Jira within the ${windowLabel.toLowerCase()} window.`,
       limitations,
+      existingEscalation: null,
+      existingEscalations: [],
     };
   }
 
@@ -422,6 +581,8 @@ export async function analyzeLiveJiraIssue(options: {
         matchResponse.noMatchReason ??
         `Compared against ${matchResponse.evaluatedCandidateCount} historical incidents without reaching similarity thresholds.`,
       limitations,
+      existingEscalation: null,
+      existingEscalations: [],
     };
   }
 
@@ -430,12 +591,14 @@ export async function analyzeLiveJiraIssue(options: {
       m.tier === 'Strong' || m.tier === 'Possible',
   );
 
+  const fetchedLinkedByKey = new Map<string, RawJiraIssue>();
   const resolvedActionsMap = await resolveActionsForHistoricalMatches({
     matchedRawByKey: rawByKey,
     matchedKeys: qualifyingMatches.map((m) => m.historicalIncidentKey),
     dataSource: options.dataSource,
     eligibilityConfig,
     nowIso: options.nowIso,
+    fetchedLinkedOut: fetchedLinkedByKey,
   });
 
   const matches: LiveMatchedHistoricalIncident[] = qualifyingMatches.map((m) => {
@@ -473,6 +636,17 @@ export async function analyzeLiveJiraIssue(options: {
     };
   });
 
+  const existingEscalations = await discoverExistingEscalationsForAnalysis({
+    rawCurrent,
+    currentIncident,
+    matches,
+    rawByKey,
+    fetchedLinkedByKey,
+    dataSource: options.dataSource,
+    eligibilityConfig,
+    limitations,
+  });
+
   return {
     assessment: {
       issueKey: currentIncident.key,
@@ -500,6 +674,8 @@ export async function analyzeLiveJiraIssue(options: {
     matches,
     noMatchExplanation: null,
     limitations,
+    existingEscalation: existingEscalations[0] ?? null,
+    existingEscalations,
   };
 }
 

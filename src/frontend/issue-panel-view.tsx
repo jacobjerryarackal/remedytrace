@@ -26,7 +26,11 @@ import type {
   CreateEscalationIssueOutcome,
   EscalationIssueDraftPreview,
 } from '../core/escalation-issue';
-import type { LiveIssueAnalysis, LiveMatchedHistoricalIncident } from '../core/live-incident-service';
+import type {
+  DiscoveredEscalationIssue,
+  LiveIssueAnalysis,
+  LiveMatchedHistoricalIncident,
+} from '../core/live-incident-service';
 import type {
   AddCorrectiveActionCommentPayload,
   AddCorrectiveActionCommentResponse,
@@ -309,8 +313,61 @@ export type SubmitCommentUiResult =
 
 export type PrepareEscalationUiResult =
   | { status: 'ready'; preview: EscalationIssueDraftPreview }
+  | { status: 'already-exists'; existingEscalation: DiscoveredEscalationIssue }
   | { status: 'permission-denied'; message: string }
   | { status: 'error'; message: string };
+
+/**
+ * Collects unique verified RemedyTrace escalations from server analysis and in-session creation state.
+ */
+export function resolvePanelEscalations(
+  analysis: LiveIssueAnalysis | null,
+  createdEscalation: CreateEscalationIssueOutcome | null,
+): DiscoveredEscalationIssue[] {
+  const result: DiscoveredEscalationIssue[] = [];
+  const seen = new Set<string>();
+
+  if (createdEscalation) {
+    const createdKey = createdEscalation.issueKey.trim().toUpperCase();
+    seen.add(createdKey);
+    const matchedEarlierKey = analysis?.matches[0]?.historicalIssueKey ?? '';
+    result.push({
+      issueKey: createdKey,
+      issueUrl: createdEscalation.issueUrl,
+      summary: createdEscalation.summary,
+      status: null,
+      projectKey: createdEscalation.projectKey,
+      issueType: createdEscalation.issueTypeName,
+      earlierIncidentKey: matchedEarlierKey,
+      signature: '',
+      isSampleDemoIssue: createdEscalation.isSampleDemoIssue,
+      discoveryBasis: 'issue-link',
+    });
+  }
+
+  const fromAnalysis: DiscoveredEscalationIssue[] = [];
+  if (analysis?.existingEscalations && analysis.existingEscalations.length > 0) {
+    fromAnalysis.push(...analysis.existingEscalations);
+  } else if (analysis?.existingEscalation) {
+    fromAnalysis.push(analysis.existingEscalation);
+  }
+
+  for (const esc of fromAnalysis) {
+    const key = esc.issueKey.trim().toUpperCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(esc);
+    } else if (createdEscalation && key === createdEscalation.issueKey.trim().toUpperCase()) {
+      // Preserve real status from server analysis if available
+      const idx = result.findIndex((r) => r.issueKey.trim().toUpperCase() === key);
+      if (idx >= 0 && !result[idx].status && esc.status) {
+        result[idx] = { ...result[idx], status: esc.status };
+      }
+    }
+  }
+
+  return result;
+}
 
 export type SubmitEscalationUiResult =
   | { status: 'ignored-double-click' }
@@ -377,6 +434,12 @@ export async function openCreateEscalationConfirmation(options: {
       return {
         status: isPermissionDeniedError(response.error) ? 'permission-denied' : 'error',
         message: response.error,
+      };
+    }
+    if ('existingEscalation' in response && response.existingEscalation) {
+      return {
+        status: 'already-exists',
+        existingEscalation: response.existingEscalation,
       };
     }
     if (!('data' in response) || !response.data) {
@@ -626,6 +689,31 @@ export const IssuePanelPage = ({
     });
     setPreparingEscalation(false);
 
+    if (prep.status === 'already-exists') {
+      const existing = prep.existingEscalation;
+      setCreatedEscalation({
+        ok: true,
+        created: false,
+        duplicatePrevented: true,
+        issueKey: existing.issueKey,
+        issueUrl: existing.issueUrl,
+        projectKey: existing.projectKey ?? analysis.assessment.projectKey ?? '',
+        issueTypeName: existing.issueType ?? 'Task',
+        summary: existing.summary,
+        linkedKeys: [],
+        linkFailures: [],
+        isSampleDemoIssue: existing.isSampleDemoIssue,
+        message: `Existing RemedyTrace escalation issue ${existing.issueKey} already tracks this match; duplicate creation prevented.`,
+      });
+      setEscalationNotice({
+        appearance: 'information',
+        text: `Existing RemedyTrace escalation issue ${existing.issueKey} already tracks this match; duplicate creation prevented.`,
+        issueKey: existing.issueKey,
+        issueUrl: existing.issueUrl,
+      });
+      return;
+    }
+
     if (prep.status === 'ready') {
       setPendingEscalation(prep.preview);
       return;
@@ -691,6 +779,9 @@ export const IssuePanelPage = ({
     let active = true;
     const key = extractIssueKey(context);
     setViewState('loading');
+    setCreatedEscalation(null);
+    setEscalationNotice(null);
+    setPendingEscalation(null);
 
     loadIssueIncidentAnalysis(key, clients).then((result) => {
       if (!active) return;
@@ -761,6 +852,8 @@ export const IssuePanelPage = ({
   const { assessment, matches, noMatchExplanation, limitations } = analysis;
   const unfinishedWarning = findUnfinishedWarning(matches, effectiveNowIso);
   const hasUnfinishedActions = matches.some((m) => m.correctiveActions.some((a) => a.isUnfinished));
+  const existingEscalations = resolvePanelEscalations(analysis, createdEscalation);
+  const primaryEscalation = existingEscalations[0] ?? null;
 
   return (
     <Stack space="space.200">
@@ -796,18 +889,22 @@ export const IssuePanelPage = ({
         <Inline space="space.100" alignBlock="center" spread="space-between">
           <Heading size="small">Incident intelligence</Heading>
           <Inline space="space.100" alignBlock="center">
-            {hasUnfinishedActions && (
-              <Button
-                appearance="primary"
-                isDisabled={preparingEscalation || Boolean(createdEscalation)}
-                onClick={() => void handleOpenEscalationModal()}
-              >
-                {createdEscalation
-                  ? `Escalation: ${createdEscalation.issueKey}`
-                  : preparingEscalation
-                    ? 'Preparing draft...'
-                    : 'Create escalation issue'}
-              </Button>
+            {primaryEscalation ? (
+              <Text>
+                <Link href={primaryEscalation.issueUrl} openNewTab>
+                  {`Escalation: ${primaryEscalation.issueKey}`}
+                </Link>
+              </Text>
+            ) : (
+              hasUnfinishedActions && (
+                <Button
+                  appearance="primary"
+                  isDisabled={preparingEscalation}
+                  onClick={() => void handleOpenEscalationModal()}
+                >
+                  {preparingEscalation ? 'Preparing draft...' : 'Create escalation issue'}
+                </Button>
+              )
             )}
             <Button appearance="subtle" onClick={handleOpenFullView}>
               Open full view
@@ -839,6 +936,29 @@ export const IssuePanelPage = ({
         </Text>
         <Text>{assessment.nonCausationNote}</Text>
       </Stack>
+
+      {existingEscalations.length > 0 && (
+        <Stack space="space.100">
+          <Heading size="small">Existing RemedyTrace escalations</Heading>
+          {existingEscalations.map((esc) => (
+            <Stack key={`existing-esc-${esc.issueKey}`} space="space.050">
+              <Inline space="space.100" alignBlock="center">
+                <Text>
+                  <Link href={esc.issueUrl} openNewTab>
+                    {esc.issueKey}
+                  </Link>
+                </Text>
+                <Lozenge appearance="default">{esc.status ?? 'Open'}</Lozenge>
+                {esc.isSampleDemoIssue && <Lozenge appearance="moved">Simulated sample</Lozenge>}
+                <Link href={esc.issueUrl} openNewTab>
+                  {`Open ${esc.issueKey}`}
+                </Link>
+              </Inline>
+              <Text>{cleanDisplayTitle(esc.summary)}</Text>
+            </Stack>
+          ))}
+        </Stack>
+      )}
 
       {/* A & B & C: Historical matches, weighted evidence, and corrective actions */}
       {matches.length > 0 ? (

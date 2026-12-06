@@ -35,28 +35,53 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
   }
 
   if (preview === 'sample') {
+    const escalationPreview = params?.get('escalationPreview') === '1';
     const demo = buildDemoWorkspaceSnapshot();
-    const simulatedIncidents = demo.incidents.map((inc) => ({
-      ...inc,
-      simulatedOccurredAt: inc.created,
-      analysis: {
-        ...inc.analysis,
-        assessment: {
-          ...inc.analysis.assessment,
-          simulatedOccurredAt: inc.created,
-        },
-        matches: inc.analysis.matches.map((m) => ({
-          ...m,
-          simulatedOccurredAt: m.created,
-          correctiveActions: m.correctiveActions.map((a) => ({
-            ...a,
-            simulatedOpenedAt: a.created,
-            isSimulatedChronology: true,
-            isDueDateSimulated: Boolean(a.dueDate),
+    const simulatedIncidents = demo.incidents.map((inc) => {
+      const sampleEscalation =
+        escalationPreview && inc.key === 'FIXTURE-17' && inc.analysis.matches[0]
+          ? {
+              issueKey: 'MOBL-314',
+              issueUrl: '/browse/MOBL-314',
+              summary:
+                '[SIMULATED SAMPLE] Escalation: MOBL-305 resembles MOBL-286 with unfinished action MOBL-310',
+              status: 'To Do',
+              projectKey: 'MOBL',
+              issueType: 'Task',
+              earlierIncidentKey: inc.analysis.matches[0].historicalIssueKey,
+              signature: `[RemedyTrace-Escalation: ${inc.key} -> ${inc.analysis.matches[0].historicalIssueKey}]`,
+              isSampleDemoIssue: true,
+              discoveryBasis: 'issue-link' as const,
+            }
+          : null;
+      return {
+        ...inc,
+        simulatedOccurredAt: inc.created,
+        analysis: {
+          ...inc.analysis,
+          ...(sampleEscalation
+            ? {
+                existingEscalation: sampleEscalation,
+                existingEscalations: [sampleEscalation],
+              }
+            : {}),
+          assessment: {
+            ...inc.analysis.assessment,
+            simulatedOccurredAt: inc.created,
+          },
+          matches: inc.analysis.matches.map((m) => ({
+            ...m,
+            simulatedOccurredAt: m.created,
+            correctiveActions: m.correctiveActions.map((a) => ({
+              ...a,
+              simulatedOpenedAt: a.created,
+              isSimulatedChronology: true,
+              isDueDateSimulated: Boolean(a.dueDate),
+            })),
           })),
-        })),
-      },
-    }));
+        },
+      };
+    });
     const simulatedActions = demo.remediationActions.map((act) => ({
       ...act,
       simulatedOpenedAt: act.created,

@@ -536,5 +536,30 @@ describe('issue panel context and resolver loading', () => {
       status: 'permission-denied',
       message: 'creating escalation issue denied by your Jira permissions (HTTP 403).',
     });
+
+    // 4. If backend reports an existing verified escalation, preview returns already-exists cleanly without opening create modal
+    mockInvoke.mockResolvedValueOnce({
+      data: previewDraft,
+      existingEscalation: {
+        issueKey: 'MOBL-314',
+        issueUrl: '/browse/MOBL-314',
+        summary: '[SIMULATED SAMPLE] Escalation: MOBL-75 resembles MOBL-10',
+        status: 'To Do',
+        projectKey: 'MOBL',
+        issueType: 'Task',
+        earlierIncidentKey: 'MOBL-10',
+        signature: '[RemedyTrace-Escalation: MOBL-75 -> MOBL-10]',
+        isSampleDemoIssue: true,
+        discoveryBasis: 'issue-link',
+      },
+    });
+    const existingRes = await openCreateEscalationConfirmation({
+      incidentIssueKey: 'MOBL-75',
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(existingRes).toMatchObject({
+      status: 'already-exists',
+      existingEscalation: { issueKey: 'MOBL-314', status: 'To Do' },
+    });
   });
 });

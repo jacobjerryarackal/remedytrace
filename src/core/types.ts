@@ -61,6 +61,7 @@ export interface JiraSearchProofResponse {
 import type { JiraDiscoveryReport } from './jira-discovery';
 import type { GlobalIncidentOverview, LiveIssueAnalysis } from './live-incident-service';
 import type { AddCorrectiveActionCommentOutcome } from './corrective-action-comment';
+import type { DiscoveredEscalationIssue } from './escalation-signature';
 import type {
   CreateEscalationIssueOutcome,
   EscalationIssueDraftPreview,
@@ -109,6 +110,7 @@ export interface EscalationIssueActionPayload {
 
 export interface PrepareEscalationIssueResponse {
   data?: EscalationIssueDraftPreview;
+  existingEscalation?: DiscoveredEscalationIssue | null;
   error?: string;
 }
 

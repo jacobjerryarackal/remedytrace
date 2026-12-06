@@ -1,5 +1,10 @@
 import api, { route } from '@forge/api';
 import type { JiraCommentGateway, JiraExistingComment } from '../core/corrective-action-comment';
+import {
+  REMEDYTRACE_ESCALATION_PROPERTY_KEY,
+  parseAllEscalationSignatures,
+  type PersistedEscalationPropertyValue,
+} from '../core/escalation-signature';
 import type {
   EscalationCreateIssueInput,
   ExistingEscalationIssueMatch,
@@ -103,7 +108,7 @@ export function createAsUserJiraDataSource(
     }
 
     const response = await requestJiraFn(
-      route`/rest/api/3/issue/${normalizedKey}?fields=${CURRENT_ISSUE_FIELDS}`,
+      route`/rest/api/3/issue/${normalizedKey}?fields=${CURRENT_ISSUE_FIELDS}&properties=${REMEDYTRACE_ESCALATION_PROPERTY_KEY}`,
       {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -472,14 +477,14 @@ export function createAsUserJiraEscalationGateway(
     };
     const issues = Array.isArray(json?.issues) ? json.issues : [];
     const targetSig = options.signature.trim().toUpperCase();
-    const targetSum = options.summary.trim().toLowerCase();
 
     for (const item of issues) {
       const key = typeof item?.key === 'string' ? item.key.trim() : '';
       if (!key) continue;
       const summary = typeof item.fields?.summary === 'string' ? item.fields.summary.trim() : '';
-      const desc = (extractAdfPlainText(item.fields?.description) ?? '').toUpperCase();
-      if (desc.includes(targetSig) || (summary && summary.toLowerCase() === targetSum)) {
+      const desc = extractAdfPlainText(item.fields?.description) ?? '';
+      const parsedSigs = parseAllEscalationSignatures(desc);
+      if (parsedSigs.some((s) => s.signature.toUpperCase() === targetSig)) {
         return { key, summary };
       }
     }
@@ -558,11 +563,39 @@ export function createAsUserJiraEscalationGateway(
     }
   }
 
+  async function recordEscalationProperty(options: {
+    incidentIssueKey: string;
+    propertyValue: PersistedEscalationPropertyValue;
+  }): Promise<void> {
+    const normalizedIncident = options.incidentIssueKey.trim().toUpperCase();
+    const response = await requestJiraFn(
+      route`/rest/api/3/issue/${normalizedIncident}/properties/${REMEDYTRACE_ESCALATION_PROPERTY_KEY}`,
+      {
+        method: 'PUT',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(options.propertyValue),
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        await readHttpFailure(
+          response,
+          `recording escalation metadata property on ${normalizedIncident}`,
+        ),
+      );
+    }
+  }
+
   return {
     getProjectIssueTypes,
     getIssueLinkTypes,
     findExistingEscalation,
     createIssue,
     createIssueLink,
+    recordEscalationProperty,
   };
 }

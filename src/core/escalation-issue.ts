@@ -1,4 +1,8 @@
 import {
+  type DiscoveredEscalationIssue,
+  type PersistedEscalationPropertyValue,
+} from './escalation-signature';
+import {
   DEFAULT_ELIGIBILITY_CONFIG,
   type IncidentEligibilityConfig,
 } from './incident-eligibility';
@@ -43,6 +47,10 @@ export interface JiraEscalationGateway {
     linkTypeName: string;
     inwardIssueKey: string;
     outwardIssueKey: string;
+  }): Promise<void>;
+  recordEscalationProperty?(options: {
+    incidentIssueKey: string;
+    propertyValue: PersistedEscalationPropertyValue;
   }): Promise<void>;
 }
 
@@ -104,7 +112,11 @@ export interface PrepareEscalationIssueFailure {
 }
 
 export type PrepareEscalationIssueResult =
-  | { ok: true; draft: EscalationIssueDraftPreview }
+  | {
+      ok: true;
+      draft: EscalationIssueDraftPreview;
+      existingEscalation?: DiscoveredEscalationIssue | null;
+    }
   | PrepareEscalationIssueFailure;
 
 export type CreateEscalationIssueResult =
@@ -464,7 +476,11 @@ export async function prepareEscalationIssueDraft(options: {
       };
     }
 
-    return { ok: true, draft };
+    return {
+      ok: true,
+      draft,
+      existingEscalation: analysis.existingEscalation ?? null,
+    };
   } catch (error) {
     return classifyEscalationFailure(error);
   }
@@ -495,7 +511,24 @@ export async function executeCreateEscalationIssue(options: {
     return prep;
   }
 
-  const { draft } = prep;
+  const { draft, existingEscalation } = prep;
+
+  if (existingEscalation) {
+    return {
+      ok: true,
+      created: false,
+      duplicatePrevented: true,
+      issueKey: existingEscalation.issueKey,
+      issueUrl: existingEscalation.issueUrl,
+      projectKey: draft.projectKey,
+      issueTypeName: existingEscalation.issueType ?? draft.issueTypeName,
+      summary: existingEscalation.summary,
+      linkedKeys: [],
+      linkFailures: [],
+      isSampleDemoIssue: existingEscalation.isSampleDemoIssue,
+      message: `Existing RemedyTrace escalation issue ${existingEscalation.issueKey} already tracks this match; duplicate creation prevented.`,
+    };
+  }
 
   try {
     const existing = await options.escalationGateway.findExistingEscalation({
@@ -527,6 +560,22 @@ export async function executeCreateEscalationIssue(options: {
       description: draft.description,
       labels: draft.labels,
     });
+
+    if (options.escalationGateway.recordEscalationProperty) {
+      try {
+        await options.escalationGateway.recordEscalationProperty({
+          incidentIssueKey: draft.incidentIssueKey,
+          propertyValue: {
+            escalationIssueKey: created.key,
+            earlierIncidentKey: draft.earlierIncidentKey,
+            signature: draft.signature,
+            createdAt: options.nowIso ?? new Date().toISOString(),
+          },
+        });
+      } catch {
+        // Issue properties in Jira REST v3 are best-effort (requires Edit Issues and is non-atomic).
+      }
+    }
 
     const linkedKeys: string[] = [];
     const linkFailures: EscalationLinkFailure[] = [];

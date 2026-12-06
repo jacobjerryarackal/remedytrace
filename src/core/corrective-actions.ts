@@ -1,3 +1,4 @@
+import { isRemedyTraceEscalationIssue } from './escalation-signature';
 import { classifyIncidentEligibility, type IncidentEligibilityConfig } from './incident-eligibility';
 import { extractAdfPlainText } from './incident-intelligence/jira-adapter';
 import { parseSampleChronologyFromDescription } from './sample-chronology';
@@ -227,8 +228,13 @@ export function classifyCorrectiveActionStatus(
 
 function classifyActionBasis(
   rawIssue: unknown,
+  relationshipDirection: LinkedIssueReference['relationshipDirection'],
   eligibilityConfig?: IncidentEligibilityConfig,
 ): CorrectiveActionClassificationBasis | null {
+  if (isRemedyTraceEscalationIssue(rawIssue)) {
+    return null;
+  }
+
   const issue = asRecord(rawIssue);
   if (!issue) return null;
   const key = readOptionalString(issue.key) ?? '';
@@ -260,17 +266,11 @@ function classifyActionBasis(
     return null;
   }
 
-  // Only Task / Sub-task / Bug / Story / Change / Improvement explicitly linked from a historical
-  // incident qualify as linked follow-up items; non-delivery types (Epic, Solutions, Bet, etc.) do not.
+  // Never classify a top-level Task (or Bug/Story/Change) as a corrective action merely because
+  // it is linked to an incident. Only explicit child Jira Sub-tasks qualify without a corrective-action label/type.
   if (
-    typeNorm === 'task' ||
-    typeNorm === 'sub-task' ||
-    typeNorm === 'subtask' ||
-    typeNorm === 'bug' ||
-    typeNorm === 'story' ||
-    typeNorm === 'improvement' ||
-    typeNorm === 'change' ||
-    typeNorm === '[system] change'
+    relationshipDirection === 'subtask' &&
+    (typeNorm === 'sub-task' || typeNorm === 'subtask')
   ) {
     return 'explicit-linked-follow-up';
   }
@@ -312,7 +312,11 @@ export function resolveLinkedCorrectiveActions(options: {
       continue;
     }
 
-    const basis = classifyActionBasis(rawLinked, options.eligibilityConfig);
+    const basis = classifyActionBasis(
+      rawLinked,
+      rel.relationshipDirection,
+      options.eligibilityConfig,
+    );
     if (!basis) {
       continue;
     }

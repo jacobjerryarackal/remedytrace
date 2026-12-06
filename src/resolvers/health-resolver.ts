@@ -602,7 +602,10 @@ resolver.define<EscalationIssueActionPayload, PrepareEscalationIssueResponse>(
         return { error: result.error };
       }
 
-      return { data: result.draft };
+      return {
+        data: result.draft,
+        existingEscalation: result.existingEscalation ?? null,
+      };
     } catch (error) {
       const message = formatJiraHttpError(error);
       console.error('prepareEscalationIssueDraft unexpected error:', message);

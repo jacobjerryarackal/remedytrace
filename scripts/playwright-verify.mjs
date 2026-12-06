@@ -171,6 +171,21 @@ async function run() {
     await page.screenshot({ path: strongShot, fullPage: true });
     results.screenshots.push(strongShot);
 
+    // D2) Existing RemedyTrace escalation persistence panel keeps escalations separate from corrective actions
+    await page.goto(`${baseUrl}?liveState=sample&escalationPreview=1&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('existing-escalations-panel').waitFor();
+    const escPanelText = await page.getByTestId('existing-escalations-panel').innerText();
+    if (!escPanelText.includes('MOBL-314') || !escPanelText.toLowerCase().includes('existing remedytrace escalations')) {
+      throw new Error(`Expected MOBL-314 in Existing RemedyTrace escalations panel, got: ${escPanelText}`);
+    }
+    const correctiveTableText = await page.locator('table').last().innerText();
+    if (correctiveTableText.includes('MOBL-314')) {
+      throw new Error('Escalation MOBL-314 leaked into corrective actions table');
+    }
+    results.assertions.push('Existing RemedyTrace escalations panel separates MOBL-314 from corrective actions');
+
     await page.goto(`${baseUrl}?liveState=sample&route=/incidents/FIXTURE-21`, {
       waitUntil: 'networkidle',
     });

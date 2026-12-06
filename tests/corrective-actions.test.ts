@@ -179,4 +179,83 @@ describe('corrective action discovery and classification', () => {
     expect(resolved.actions).toEqual([]);
     expect(resolved.emptyMessage).toBe('No linked corrective action found.');
   });
+
+  it('excludes RemedyTrace escalation Tasks and plain unrelated linked Tasks while keeping corrective-action Tasks', () => {
+    const rels = extractExplicitIssueRelationships({
+      key: 'MOBL-286',
+      fields: {
+        issuelinks: [
+          {
+            type: { name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+            inwardIssue: { key: 'MOBL-310' },
+          },
+          {
+            type: { name: 'Relates', inward: 'relates to', outward: 'relates to' },
+            inwardIssue: { key: 'MOBL-314' },
+          },
+          {
+            type: { name: 'Relates', inward: 'relates to', outward: 'relates to' },
+            outwardIssue: { key: 'MOBL-399' },
+          },
+        ],
+      },
+    });
+
+    const issuesByKey = new Map<string, unknown>([
+      [
+        'MOBL-310',
+        {
+          key: 'MOBL-310',
+          fields: {
+            summary: '[DEMO] Enforce payment webhook replay guard',
+            status: { name: 'Open', statusCategory: { key: 'new', name: 'To Do' } },
+            issuetype: { name: 'Task' },
+            labels: ['corrective-action', 'remedytrace-demo'],
+            created: '2026-12-05T07:00:00.000Z',
+            project: { key: 'MOBL' },
+          },
+        },
+      ],
+      [
+        'MOBL-314',
+        {
+          key: 'MOBL-314',
+          fields: {
+            summary: '[SIMULATED SAMPLE] Escalation: MOBL-305 resembles MOBL-286 with unfinished action MOBL-310',
+            description:
+              '[SIMULATED SAMPLE DATA]\nCurrent Incident: MOBL-305\nMatched Earlier Incident: MOBL-286\n[RemedyTrace-Escalation: MOBL-305 -> MOBL-286]',
+            status: { name: 'To Do', statusCategory: { key: 'new', name: 'To Do' } },
+            issuetype: { name: 'Task' },
+            labels: ['remedytrace-escalation', 'remedytrace-simulated-sample'],
+            created: '2026-12-06T07:14:36.000Z',
+            project: { key: 'MOBL' },
+          },
+        },
+      ],
+      [
+        'MOBL-399',
+        {
+          key: 'MOBL-399',
+          fields: {
+            summary: 'General sprint planning Task linked for reference',
+            status: { name: 'To Do', statusCategory: { key: 'new', name: 'To Do' } },
+            issuetype: { name: 'Task' },
+            labels: [],
+            created: '2026-12-01T00:00:00.000Z',
+            project: { key: 'MOBL' },
+          },
+        },
+      ],
+    ]);
+
+    const resolved = resolveLinkedCorrectiveActions({
+      historicalIncidentKey: 'MOBL-286',
+      relationships: rels,
+      issuesByKey,
+    });
+
+    expect(resolved.actions.map((a) => a.issueKey)).toEqual(['MOBL-310']);
+    expect(resolved.actions[0].isUnfinished).toBe(true);
+    expect(resolved.actions[0].classificationBasis).toBe('explicit-label');
+  });
 });

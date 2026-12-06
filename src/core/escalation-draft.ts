@@ -1,3 +1,5 @@
+import { buildEscalationIssueSignature } from './escalation-signature';
+export { buildEscalationIssueSignature };
 import type {
   LiveCorrectiveActionView,
   LiveIssueAnalysis,
@@ -209,13 +211,6 @@ export function buildCorrectiveActionCommentBody(options: {
     `Evidence: ${evidence}`,
     `Unfinished action status: ${options.action.status ?? options.action.classification} | Owner: ${ownerText} | Age: ${ageLabel}${dueText}`,
   ].join('\n');
-}
-
-export function buildEscalationIssueSignature(
-  currentIncidentKey: string,
-  earlierIncidentKey: string,
-): string {
-  return `[RemedyTrace-Escalation: ${currentIncidentKey.trim().toUpperCase()} -> ${earlierIncidentKey.trim().toUpperCase()}]`;
 }
 
 export function hasMatchingEscalationCommentSignature(

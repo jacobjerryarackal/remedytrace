@@ -528,6 +528,38 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
               </>
             )}
           </div>
+
+          {(analysis.existingEscalations?.length ?? 0) > 0 && (
+            <div
+              data-testid="existing-escalations-panel"
+              className="rounded-md border border-borderHairline bg-surface p-5"
+            >
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+                Existing RemedyTrace escalations
+              </h3>
+              <div className="mt-3 space-y-2.5">
+                {analysis.existingEscalations!.map((esc) => (
+                  <div
+                    key={esc.issueKey}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-borderHairline bg-canvas p-3 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <JiraExternalLink
+                          issueKey={esc.issueKey}
+                          issueUrl={esc.issueUrl}
+                          isSyntheticDemo={esc.isSampleDemoIssue}
+                        />
+                        <Badge variant="neutral">{esc.status ?? 'Open'}</Badge>
+                        {esc.isSampleDemoIssue && <Badge variant="warning">Simulated sample</Badge>}
+                      </div>
+                      <p className="font-medium text-ink">{cleanDisplayTitle(esc.summary)}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>
