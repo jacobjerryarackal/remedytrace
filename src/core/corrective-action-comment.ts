@@ -7,6 +7,7 @@ import {
 import { isValidJiraIssueKey } from './rovo-actions-core';
 import {
   buildCorrectiveActionCommentBody,
+  hasMatchingEscalationCommentSignature,
   normalizeCommentTextForComparison,
 } from './escalation-draft';
 
@@ -151,6 +152,7 @@ export async function executeAddCorrectiveActionComment(options: {
     currentIncidentSummary: analysis.assessment.summary,
     match: verified.match,
     action: verified.action,
+    isSampleDemo: Boolean(analysis.assessment.isSampleDemoIssue || verified.match.isSampleDemo),
     nowIso: options.nowIso,
   });
 
@@ -158,7 +160,13 @@ export async function executeAddCorrectiveActionComment(options: {
     const existingComments = await options.commentGateway.listComments(targetKey!);
     const normalizedTargetBody = normalizeCommentTextForComparison(commentText);
     const matchingExisting = existingComments.find(
-      (c) => normalizeCommentTextForComparison(c.bodyText) === normalizedTargetBody,
+      (c) =>
+        normalizeCommentTextForComparison(c.bodyText) === normalizedTargetBody ||
+        hasMatchingEscalationCommentSignature(
+          c.bodyText,
+          analysis.assessment.issueKey,
+          verified.match.historicalIssueKey,
+        ),
     );
 
     if (matchingExisting) {

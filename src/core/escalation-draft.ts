@@ -3,6 +3,7 @@ import type {
   LiveIssueAnalysis,
   LiveMatchedHistoricalIncident,
 } from './live-incident-service';
+import { hasSampleDemoSummaryPrefix } from './sample-chronology';
 import { cleanDisplayTitle, computeAgeDays } from './workspace-view-helpers';
 
 export interface EscalationDraftUnfinishedAction {
@@ -104,12 +105,18 @@ export function buildEscalationDraft(
   });
 
   const isSimulatedSampleData = Boolean(
-    analysis.assessment.simulatedOccurredAt ||
+    analysis.assessment.isSampleDemoIssue ||
+      analysis.assessment.simulatedOccurredAt ||
+      hasSampleDemoSummaryPrefix(analysis.assessment.summary) ||
+      matchWithUnfinished.isSampleDemo ||
       matchWithUnfinished.simulatedOccurredAt ||
-      unfinishedActions.some((a) => a.isSimulatedAge || a.isDueDateSimulated),
+      hasSampleDemoSummaryPrefix(matchWithUnfinished.summary) ||
+      unfinishedActions.some(
+        (a) => a.isSimulatedAge || a.isDueDateSimulated,
+      ) ||
+      unfinishedViews.some((a) => hasSampleDemoSummaryPrefix(a.summary)),
   );
 
-  const primaryAction = unfinishedActions[0];
   const earlierDateText = matchWithUnfinished.simulatedOccurredAt
     ? `${formatShortIsoDate(matchWithUnfinished.simulatedOccurredAt)} (simulated)`
     : formatShortIsoDate(matchWithUnfinished.created);
@@ -120,7 +127,8 @@ export function buildEscalationDraft(
       : `Deterministic ${matchWithUnfinished.tier} similarity score ${matchWithUnfinished.score.toFixed(4)}.`;
 
   const actionKeysLabel = unfinishedActions.map((a) => a.actionKey).join(', ');
-  const title = `Escalation Draft: ${analysis.assessment.issueKey} resembles ${matchWithUnfinished.historicalIssueKey} — Unfinished action ${actionKeysLabel}`;
+  const sampleTitlePrefix = isSimulatedSampleData ? '[SIMULATED SAMPLE] ' : '';
+  const title = `${sampleTitlePrefix}Escalation Draft: ${analysis.assessment.issueKey} resembles ${matchWithUnfinished.historicalIssueKey} — Unfinished action ${actionKeysLabel}`;
 
   const actionLines = unfinishedActions.map((a) => {
     const duePart = a.dueDate
@@ -130,8 +138,11 @@ export function buildEscalationDraft(
   });
 
   const bodyLines = [
+    ...(isSimulatedSampleData
+      ? ['[SIMULATED SAMPLE DATA — GENERATED FROM DEMO FIXTURES, NOT A REAL PRODUCTION INCIDENT]']
+      : []),
     `Current Incident: ${analysis.assessment.issueKey} — ${cleanDisplayTitle(analysis.assessment.summary)}${
-      analysis.assessment.simulatedOccurredAt ? ' (simulated fixture)' : ''
+      isSimulatedSampleData ? ' (simulated sample fixture)' : ''
     }`,
     `Earlier Incident: ${matchWithUnfinished.historicalIssueKey} (${matchWithUnfinished.tier} match, score ${matchWithUnfinished.score.toFixed(4)}, occurred ${earlierDateText})`,
     `Evidence Summary: ${evidenceSummary} (Note: similarity reflects shared metadata/symptoms, not causation.)`,
@@ -164,9 +175,20 @@ export function buildCorrectiveActionCommentBody(options: {
   currentIncidentSummary: string;
   match: LiveMatchedHistoricalIncident;
   action: LiveCorrectiveActionView;
+  isSampleDemo?: boolean;
   nowIso?: string;
 }): string {
   const { ageLabel } = formatActionAgeLabel(options.action, options.nowIso);
+  const isSample = Boolean(
+    options.isSampleDemo ||
+      hasSampleDemoSummaryPrefix(options.currentIncidentSummary) ||
+      options.match.isSampleDemo ||
+      options.match.simulatedOccurredAt ||
+      hasSampleDemoSummaryPrefix(options.match.summary) ||
+      options.action.isSimulatedChronology ||
+      options.action.isDueDateSimulated ||
+      hasSampleDemoSummaryPrefix(options.action.summary),
+  );
   const evidence =
     options.match.explanation.reasons.length > 0
       ? options.match.explanation.reasons.join('; ')
@@ -179,11 +201,32 @@ export function buildCorrectiveActionCommentBody(options: {
     : '';
 
   return [
+    ...(isSample
+      ? ['[SIMULATED SAMPLE DATA — NOT A REAL PRODUCTION OUTAGE]']
+      : []),
     `[RemedyTrace] Possible recurring incident detected: ${options.currentIncidentKey} (${cleanDisplayTitle(options.currentIncidentSummary)})`,
     `Matched earlier incident: ${options.match.historicalIssueKey} (${options.match.tier} match, score ${options.match.score.toFixed(4)})`,
     `Evidence: ${evidence}`,
     `Unfinished action status: ${options.action.status ?? options.action.classification} | Owner: ${ownerText} | Age: ${ageLabel}${dueText}`,
   ].join('\n');
+}
+
+export function buildEscalationIssueSignature(
+  currentIncidentKey: string,
+  earlierIncidentKey: string,
+): string {
+  return `[RemedyTrace-Escalation: ${currentIncidentKey.trim().toUpperCase()} -> ${earlierIncidentKey.trim().toUpperCase()}]`;
+}
+
+export function hasMatchingEscalationCommentSignature(
+  existingPlainText: string,
+  currentIncidentKey: string,
+  earlierIncidentKey: string,
+): boolean {
+  const normalized = normalizeCommentTextForComparison(existingPlainText).toUpperCase();
+  const curMarker = `[REMEDYTRACE] POSSIBLE RECURRING INCIDENT DETECTED: ${currentIncidentKey.trim().toUpperCase()}`;
+  const histMarker = `MATCHED EARLIER INCIDENT: ${earlierIncidentKey.trim().toUpperCase()}`;
+  return normalized.includes(curMarker) && normalized.includes(histMarker);
 }
 
 export function normalizeCommentTextForComparison(text: string): string {

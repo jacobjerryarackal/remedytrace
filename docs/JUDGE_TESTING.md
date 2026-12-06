@@ -130,6 +130,15 @@ Next to each **unfinished** corrective action inside the **RemedyTrace** Jira Is
 3. Click **Add comment** again, click **Confirm and add comment**, verify the confirmation notice and disabled **Comment added** button, then open `<UNFINISHED_ACTION_KEY>` in Jira and verify the comment appears under **Activity → Comments**.
 4. Reload the incident page and click **Add comment** on `<UNFINISHED_ACTION_KEY>` again; confirm the backend detects the identical existing comment and skips creating a duplicate (`0` second comment created).
 
+### Confirm-First Escalation Issue Creation ("Create escalation issue")
+
+When a displayed Jira incident in the **RemedyTrace** Issue Panel matches an earlier incident with unfinished corrective action(s), a **Create escalation issue** button also appears:
+
+1. **Read-only preparation before confirmation:** Clicking **Create escalation issue** calls `prepareEscalationIssueDraft` (zero Jira writes), resolves a non-Incident, non-subtask follow-up issue type (such as `Task`) configured in the incident's Jira project, and opens a confirmation modal.
+2. **Exact proposed operation shown before write:** The modal displays the Jira REST operation (`Create Jira issue (POST /rest/api/3/issue)`), derived target project key, resolved Jira issue type, exact summary, exact description (including `[SIMULATED SAMPLE]` notice whenever sample fixtures are involved), intended issue links, **Cancel**, and **Confirm and create escalation issue**.
+3. **Server-side validation & duplicate guard:** On confirmation, the backend re-runs `analyzeLiveJiraIssue` via `api.asUser()`, rejects ineligible incidents, completed-only corrective actions, and cross-project requests, and searches bounded JQL (`365d`) for an existing `[RemedyTrace-Escalation: ...]` signature so retries never create duplicate issues.
+4. **Honest linking report & permissions:** Issue linking (`POST /rest/api/3/issueLink`) executes per target after creation; any failed link is explicitly reported rather than masked. HTTP `401`/`403` permission errors surface cleanly in the modal.
+
 ## 10. Inspecting Historical Matches & Matching Evidence (Full View)
 
 1. Navigate to the **Overview** tab to see the top recurring match highlighted in the 3-step focal panel (**Current incident → Matched earlier incident → Linked corrective action**) and compact list of additional matches below.
@@ -190,7 +199,8 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 
 | Symptom | Likely Cause | Resolution |
 |---|---|---|
-| **Permission denied (HTTP 401/403)** when posting a corrective-action comment | Current Jira user lacks *Add Comments* or project access on the target corrective action | The Issue Panel confirmation modal displays a Jira permission warning without marking the action commented; grant *Add Comments* permission or ask a project member to post the follow-up. |
+| **Permission denied (HTTP 401/403)** when creating an escalation issue or adding a comment | Current Jira user lacks *Create Issues*, *Link Issues*, or *Add Comments* permission in the target project | The Issue Panel confirmation modal displays a Jira permission warning without marking the item created/commented; grant the required project permission or ask a project member to submit. |
+| **Partial escalation link failure** after issue creation | Creating the escalation issue succeeded, but linking to one or more related issues failed | RemedyTrace displays the created issue key/link alongside a warning listing the specific target key(s) whose link request failed. |
 | **Duplicate comment skipped** on corrective action | An identical RemedyTrace escalation comment already exists on the corrective action | Expected safeguard: RemedyTrace checks `GET /rest/api/3/issue/{key}/comment` and prevents duplicate identical comments while disabling **Add comment** to **Comment added**. |
 | **Permission denied (HTTP 401/403)** when loading/removing sample data | Current Jira user lacks *Create Issues*, *Link Issues*, *Transition Issues*, or *Delete Issues* permission in the selected project | Choose a project where you hold write permissions or ask a project administrator to grant permissions; use **Demo Mode** to inspect safely without writes. |
 | **Step paused / HTTP 429 rate limit** during sample load | Jira Cloud API throttling or transient timeout | Click **Resume from failed step**; completed batches and links are skipped idempotently with zero duplicates. |

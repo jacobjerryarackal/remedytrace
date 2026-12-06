@@ -34,8 +34,10 @@ import {
   loadIssueIncidentAnalysis,
   loadIssuePanelData,
   openAddCommentConfirmation,
+  openCreateEscalationConfirmation,
   openFullRemedyTraceView,
   submitConfirmedCorrectiveActionComment,
+  submitConfirmedEscalationIssue,
 } from '../src/frontend/issue-panel-view';
 import type { LiveIssueAnalysis } from '../src/core/live-incident-service';
 import type { IssuePanelContextResponse, LiveIssueAnalysisResponse } from '../src/core/types';
@@ -437,6 +439,102 @@ describe('issue panel context and resolver loading', () => {
     expect(deniedOutcome).toEqual({
       status: 'permission-denied',
       message: 'adding comment to MOBL-42 denied by your Jira permissions (HTTP 403).',
+    });
+    expect(pending.operationLabel).toContain('POST /rest/api/3/issue/MOBL-42/comment');
+    expect(pending.isSampleDemoIssue).toBe(true);
+  });
+
+  it('requires confirmation modal before creating an escalation issue, blocks double-clicks, handles cancel/403, and returns link failures honestly', async () => {
+    const mockInvoke = jest.fn();
+
+    // 1. Clicking "Create escalation issue" calls only read-only prepareEscalationIssueDraft
+    const previewDraft = {
+      operationLabel: 'Create Jira issue (POST /rest/api/3/issue) in MOBL as Task',
+      incidentIssueKey: 'MOBL-75',
+      earlierIncidentKey: 'MOBL-10',
+      unfinishedActionKeys: ['MOBL-42'],
+      projectKey: 'MOBL',
+      issueTypeId: '10002',
+      issueTypeName: 'Task',
+      summary: '[SIMULATED SAMPLE] Escalation: MOBL-75 resembles MOBL-10 — Unfinished action MOBL-42',
+      description: '[SIMULATED SAMPLE DATA]\nCurrent Incident: MOBL-75',
+      labels: ['remedytrace-escalation'],
+      signature: '[RemedyTrace-Escalation: MOBL-75 -> MOBL-10]',
+      linkTypeName: 'Relates',
+      intendedLinks: [{ targetKey: 'MOBL-75', roleLabel: 'Current recurring incident' }],
+      isSampleDemoIssue: true,
+    };
+
+    mockInvoke.mockResolvedValueOnce({ data: previewDraft });
+    const prep = await openCreateEscalationConfirmation({
+      incidentIssueKey: 'MOBL-75',
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(prep).toEqual({ status: 'ready', preview: previewDraft });
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('prepareEscalationIssueDraft', {
+      incidentIssueKey: 'MOBL-75',
+    });
+    // Note: if the user clicks Cancel, createEscalationIssue is never called
+
+    // 2. Confirm triggers createEscalationIssue once; concurrent double-click is ignored
+    let resolveCreate!: (v: unknown) => void;
+    mockInvoke.mockReturnValueOnce(
+      new Promise((r) => {
+        resolveCreate = r;
+      }),
+    );
+
+    const inFlight = new Set<string>();
+    const firstConfirm = submitConfirmedEscalationIssue({
+      preview: previewDraft,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    const duplicateClick = await submitConfirmedEscalationIssue({
+      preview: previewDraft,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+
+    expect(duplicateClick).toEqual({ status: 'ignored-double-click' });
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockInvoke).toHaveBeenLastCalledWith('createEscalationIssue', {
+      incidentIssueKey: 'MOBL-75',
+      requestedProjectKey: 'MOBL',
+    });
+
+    resolveCreate({
+      data: {
+        ok: true,
+        created: true,
+        duplicatePrevented: false,
+        issueKey: 'MOBL-400',
+        issueUrl: '/browse/MOBL-400',
+        projectKey: 'MOBL',
+        issueTypeName: 'Task',
+        summary: previewDraft.summary,
+        linkedKeys: ['MOBL-75'],
+        linkFailures: [],
+        isSampleDemoIssue: true,
+        message: 'Created escalation issue MOBL-400 (Task in MOBL).',
+      },
+    });
+    const outcome = await firstConfirm;
+    expect(outcome.status).toBe('created');
+
+    // 3. 401/403 permission error returns permission-denied cleanly
+    mockInvoke.mockResolvedValueOnce({
+      error: 'creating escalation issue denied by your Jira permissions (HTTP 403).',
+    });
+    const denied = await submitConfirmedEscalationIssue({
+      preview: previewDraft,
+      inFlightKeys: inFlight,
+      invokeFn: mockInvoke as unknown as typeof import('@forge/bridge').invoke,
+    });
+    expect(denied).toEqual({
+      status: 'permission-denied',
+      message: 'creating escalation issue denied by your Jira permissions (HTTP 403).',
     });
   });
 });

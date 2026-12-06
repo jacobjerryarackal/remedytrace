@@ -1,5 +1,11 @@
 import api, { route } from '@forge/api';
 import type { JiraCommentGateway, JiraExistingComment } from '../core/corrective-action-comment';
+import type {
+  EscalationCreateIssueInput,
+  ExistingEscalationIssueMatch,
+  JiraEscalationGateway,
+} from '../core/escalation-issue';
+import type { JiraIssueLinkTypeOption, ProjectIssueTypeOption } from '../core/sample-data-loader';
 import { buildCommentAdfDocument } from '../core/escalation-draft';
 import { extractAdfPlainText } from '../core/incident-intelligence/jira-adapter';
 import { isBoundedJql } from '../core/jira-search';
@@ -298,7 +304,7 @@ export function createAsUserJiraCommentGateway(
   async function listComments(issueKey: string): Promise<readonly JiraExistingComment[]> {
     const normalizedKey = issueKey.trim();
     const response = await requestJiraFn(
-      route`/rest/api/3/issue/${normalizedKey}/comment?maxResults=100`,
+      route`/rest/api/3/issue/${normalizedKey}/comment?orderBy=-created&maxResults=100`,
       {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -345,5 +351,218 @@ export function createAsUserJiraCommentGateway(
   return {
     listComments,
     addComment,
+  };
+}
+
+/**
+ * Request-scoped escalation issue gateway using api.asUser() only after explicit UI confirmation.
+ */
+export function createAsUserJiraEscalationGateway(
+  requestJiraFn: RequestJiraLike = (url, options) => api.asUser().requestJira(url, options),
+): JiraEscalationGateway {
+  async function getProjectIssueTypes(projectKey: string): Promise<readonly ProjectIssueTypeOption[]> {
+    const normalizedProject = projectKey.trim().toUpperCase();
+    const response = await requestJiraFn(
+      route`/rest/api/3/issue/createmeta/${normalizedProject}/issuetypes?maxResults=50`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+    );
+
+    if (!response.ok) {
+      if (response.status === 404) {
+        const projResp = await requestJiraFn(
+          route`/rest/api/3/project/${normalizedProject}`,
+          {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+          },
+        );
+        if (!projResp.ok) {
+          throw new Error(await readHttpFailure(projResp, `reading issue types for ${normalizedProject}`));
+        }
+        const projJson = (await projResp.json()) as {
+          issueTypes?: Array<{ id?: unknown; name?: unknown; subtask?: unknown }>;
+        };
+        const projTypes = Array.isArray(projJson?.issueTypes) ? projJson.issueTypes : [];
+        return projTypes
+          .filter((t) => typeof t.id === 'string' && typeof t.name === 'string')
+          .map((t) => ({
+            id: String(t.id),
+            name: String(t.name),
+            subtask: Boolean(t.subtask),
+          }));
+      }
+      throw new Error(await readHttpFailure(response, `reading issue types for ${normalizedProject}`));
+    }
+
+    const body = (await response.json()) as {
+      issueTypes?: Array<{ id?: unknown; name?: unknown; subtask?: unknown }>;
+      values?: Array<{ id?: unknown; name?: unknown; subtask?: unknown }>;
+    };
+    const list = Array.isArray(body?.issueTypes)
+      ? body.issueTypes
+      : Array.isArray(body?.values)
+        ? body.values
+        : [];
+    return list
+      .filter((t) => typeof t.id === 'string' && typeof t.name === 'string')
+      .map((t) => ({
+        id: String(t.id),
+        name: String(t.name),
+        subtask: Boolean(t.subtask),
+      }));
+  }
+
+  async function getIssueLinkTypes(): Promise<readonly JiraIssueLinkTypeOption[]> {
+    const response = await requestJiraFn(route`/rest/api/3/issueLinkType`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (!response.ok) {
+      throw new Error(await readHttpFailure(response, 'reading Jira issue link types'));
+    }
+
+    const json = (await response.json()) as {
+      issueLinkTypes?: Array<{ id?: unknown; name?: unknown; inward?: unknown; outward?: unknown }>;
+    };
+    const list = Array.isArray(json?.issueLinkTypes) ? json.issueLinkTypes : [];
+    return list
+      .filter((lt) => typeof lt.name === 'string')
+      .map((lt) => ({
+        id: typeof lt.id === 'string' ? lt.id : String(lt.id ?? lt.name),
+        name: String(lt.name),
+        inward: typeof lt.inward === 'string' ? lt.inward : 'relates to',
+        outward: typeof lt.outward === 'string' ? lt.outward : 'relates to',
+      }));
+  }
+
+  async function findExistingEscalation(options: {
+    projectKey: string;
+    signature: string;
+    summary: string;
+  }): Promise<ExistingEscalationIssueMatch | null> {
+    const safeProject = options.projectKey.trim().toUpperCase().replace(/"/g, '\\"');
+    const jql = `project = "${safeProject}" AND created >= -365d AND (labels = "remedytrace-escalation" OR summary ~ "Escalation") ORDER BY created DESC`;
+
+    const response = await requestJiraFn(route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        jql,
+        fields: ['summary', 'description', 'labels'],
+        maxResults: 50,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(await readHttpFailure(response, `checking existing escalations in ${safeProject}`));
+    }
+
+    const json = (await response.json()) as {
+      issues?: Array<{
+        key?: unknown;
+        fields?: { summary?: unknown; description?: unknown };
+      }>;
+    };
+    const issues = Array.isArray(json?.issues) ? json.issues : [];
+    const targetSig = options.signature.trim().toUpperCase();
+    const targetSum = options.summary.trim().toLowerCase();
+
+    for (const item of issues) {
+      const key = typeof item?.key === 'string' ? item.key.trim() : '';
+      if (!key) continue;
+      const summary = typeof item.fields?.summary === 'string' ? item.fields.summary.trim() : '';
+      const desc = (extractAdfPlainText(item.fields?.description) ?? '').toUpperCase();
+      if (desc.includes(targetSig) || (summary && summary.toLowerCase() === targetSum)) {
+        return { key, summary };
+      }
+    }
+
+    return null;
+  }
+
+  async function createIssue(input: EscalationCreateIssueInput): Promise<{ key: string }> {
+    const buildPayload = (includeLabels: boolean) => ({
+      fields: {
+        project: { key: input.projectKey },
+        issuetype: { id: input.issueTypeId },
+        summary: input.summary,
+        description: buildCommentAdfDocument(input.description),
+        ...(includeLabels && input.labels.length > 0 ? { labels: input.labels } : {}),
+      },
+    });
+
+    const postIssue = async (includeLabels: boolean) =>
+      requestJiraFn(route`/rest/api/3/issue`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(buildPayload(includeLabels)),
+      });
+
+    let response = await postIssue(true);
+    if (!response.ok && response.status === 400 && input.labels.length > 0) {
+      const errBody = await response.text();
+      if (errBody.toLowerCase().includes('labels')) {
+        response = await postIssue(false);
+      } else {
+        throw new Error(`creating escalation issue failed (HTTP 400): ${errBody.slice(0, 200)}`);
+      }
+    }
+
+    if (!response.ok) {
+      throw new Error(await readHttpFailure(response, 'creating escalation issue'));
+    }
+
+    const json = (await response.json()) as { key?: unknown };
+    const createdKey = typeof json?.key === 'string' ? json.key.trim() : '';
+    if (!createdKey) {
+      throw new Error('Jira created escalation issue but did not return an issue key.');
+    }
+    return { key: createdKey };
+  }
+
+  async function createIssueLink(options: {
+    linkTypeName: string;
+    inwardIssueKey: string;
+    outwardIssueKey: string;
+  }): Promise<void> {
+    const response = await requestJiraFn(route`/rest/api/3/issueLink`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        type: { name: options.linkTypeName },
+        inwardIssue: { key: options.inwardIssueKey },
+        outwardIssue: { key: options.outwardIssueKey },
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        await readHttpFailure(
+          response,
+          `linking ${options.outwardIssueKey} to ${options.inwardIssueKey}`,
+        ),
+      );
+    }
+  }
+
+  return {
+    getProjectIssueTypes,
+    getIssueLinkTypes,
+    findExistingEscalation,
+    createIssue,
+    createIssueLink,
   };
 }

@@ -12,6 +12,7 @@ import {
   type IncidentEligibilityConfig,
   type IncidentEligibilityResult,
 } from './incident-eligibility';
+import { detectSampleIssueSignals } from './sample-chronology';
 import {
   DEFAULT_MATCHING_CONFIG,
   findSimilarIncidents,
@@ -67,6 +68,7 @@ export interface LiveMatchedHistoricalIncident {
   status: string | null;
   created: string | null;
   simulatedOccurredAt?: string | null;
+  isSampleDemo?: boolean;
   score: number;
   tier: 'Strong' | 'Possible';
   evidence: IncidentEvidence;
@@ -85,6 +87,8 @@ export interface LiveIssueAnalysis {
     status: string | null;
     created?: string | null;
     simulatedOccurredAt?: string | null;
+    projectKey?: string | null;
+    isSampleDemoIssue?: boolean;
     eligibility: IncidentEligibilityResult;
     analysisStatus: 'matched' | 'no-match' | 'no-historical-incidents' | 'not-eligible';
     algorithmVersion: string;
@@ -281,6 +285,12 @@ export async function analyzeLiveJiraIssue(options: {
         status: currentIncident.status,
         created: currentIncident.created,
         simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        projectKey: currentIncident.project?.key ?? null,
+        isSampleDemoIssue: detectSampleIssueSignals({
+          labels: currentIncident.labels,
+          summary: currentIncident.summary,
+          simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        }).isSampleDemo,
         eligibility,
         analysisStatus: 'not-eligible',
         algorithmVersion: matchingConfig.algorithmVersion,
@@ -354,6 +364,12 @@ export async function analyzeLiveJiraIssue(options: {
         status: currentIncident.status,
         created: currentIncident.created,
         simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        projectKey: currentIncident.project?.key ?? null,
+        isSampleDemoIssue: detectSampleIssueSignals({
+          labels: currentIncident.labels,
+          summary: currentIncident.summary,
+          simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        }).isSampleDemo,
         eligibility,
         analysisStatus: 'no-historical-incidents',
         algorithmVersion: matchingConfig.algorithmVersion,
@@ -387,6 +403,12 @@ export async function analyzeLiveJiraIssue(options: {
         status: currentIncident.status,
         created: currentIncident.created,
         simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        projectKey: currentIncident.project?.key ?? null,
+        isSampleDemoIssue: detectSampleIssueSignals({
+          labels: currentIncident.labels,
+          summary: currentIncident.summary,
+          simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        }).isSampleDemo,
         eligibility,
         analysisStatus: 'no-match',
         algorithmVersion: matchingConfig.algorithmVersion,
@@ -423,6 +445,14 @@ export async function analyzeLiveJiraIssue(options: {
       emptyMessage: 'No linked corrective action found.',
       inaccessibleLinkedKeys: [],
     };
+    const histIsSample = histIncident
+      ? detectSampleIssueSignals({
+          labels: histIncident.labels,
+          summary: histIncident.summary,
+          simulatedOccurredAt: histIncident.metadata?.simulatedOccurredAt ?? null,
+        }).isSampleDemo ||
+        actionBundle.actions.some((a) => Boolean(a.isSimulatedChronology || a.isDueDateSimulated))
+      : actionBundle.actions.some((a) => Boolean(a.isSimulatedChronology || a.isDueDateSimulated));
     return {
       historicalIssueKey: m.historicalIncidentKey,
       historicalIssueUrl: buildBrowseUrl(m.historicalIncidentKey),
@@ -430,6 +460,7 @@ export async function analyzeLiveJiraIssue(options: {
       status: histIncident?.status ?? null,
       created: histIncident?.created ?? null,
       simulatedOccurredAt: histIncident?.metadata?.simulatedOccurredAt ?? null,
+      isSampleDemo: histIsSample,
       score: m.score,
       tier: m.tier,
       evidence: m.evidence,
@@ -451,6 +482,13 @@ export async function analyzeLiveJiraIssue(options: {
       status: currentIncident.status,
       created: currentIncident.created,
       simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+      projectKey: currentIncident.project?.key ?? null,
+      isSampleDemoIssue:
+        detectSampleIssueSignals({
+          labels: currentIncident.labels,
+          summary: currentIncident.summary,
+          simulatedOccurredAt: currentIncident.metadata?.simulatedOccurredAt ?? null,
+        }).isSampleDemo || matches.some((m) => Boolean(m.isSampleDemo)),
       eligibility,
       analysisStatus: 'matched',
       algorithmVersion: matchingConfig.algorithmVersion,

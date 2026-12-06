@@ -61,6 +61,10 @@ export interface JiraSearchProofResponse {
 import type { JiraDiscoveryReport } from './jira-discovery';
 import type { GlobalIncidentOverview, LiveIssueAnalysis } from './live-incident-service';
 import type { AddCorrectiveActionCommentOutcome } from './corrective-action-comment';
+import type {
+  CreateEscalationIssueOutcome,
+  EscalationIssueDraftPreview,
+} from './escalation-issue';
 
 export interface RovoFoundationStatusResult {
   ok: boolean;
@@ -95,5 +99,20 @@ export interface AddCorrectiveActionCommentPayload {
 
 export interface AddCorrectiveActionCommentResponse {
   data?: AddCorrectiveActionCommentOutcome;
+  error?: string;
+}
+
+export interface EscalationIssueActionPayload {
+  incidentIssueKey: string;
+  requestedProjectKey?: string;
+}
+
+export interface PrepareEscalationIssueResponse {
+  data?: EscalationIssueDraftPreview;
+  error?: string;
+}
+
+export interface CreateEscalationIssueResponse {
+  data?: CreateEscalationIssueOutcome;
   error?: string;
 }

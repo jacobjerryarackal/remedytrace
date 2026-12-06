@@ -18,6 +18,41 @@ export function hasSampleDemoLabel(labels: readonly string[]): boolean {
   return labels.some((l) => l.trim().toLowerCase() === SAMPLE_DATA_MARKER_LABEL);
 }
 
+export function hasSampleDemoSummaryPrefix(summary: string | null | undefined): boolean {
+  return typeof summary === 'string' && /^\s*\[DEMO\]/i.test(summary);
+}
+
+export function detectSampleIssueSignals(input: {
+  labels?: readonly string[];
+  summary?: string | null;
+  simulatedOccurredAt?: string | null;
+  isSimulatedChronology?: boolean;
+  isDueDateSimulated?: boolean;
+  description?: string | null;
+}): {
+  isSampleDemo: boolean;
+  hasDemoLabel: boolean;
+  hasDemoSummaryPrefix: boolean;
+  hasSimulatedChronology: boolean;
+} {
+  const labels = input.labels ?? [];
+  const hasDemoLabel = hasSampleDemoLabel(labels);
+  const hasDemoSummaryPrefix = hasSampleDemoSummaryPrefix(input.summary);
+  const parsedMarker =
+    hasDemoLabel && input.description
+      ? parseSampleChronologyFromDescription(input.description, labels).hasValidMarker
+      : false;
+  const hasSimulatedChronology = Boolean(
+    input.simulatedOccurredAt || input.isSimulatedChronology || input.isDueDateSimulated || parsedMarker,
+  );
+  return {
+    isSampleDemo: hasDemoLabel || hasDemoSummaryPrefix || hasSimulatedChronology,
+    hasDemoLabel,
+    hasDemoSummaryPrefix,
+    hasSimulatedChronology,
+  };
+}
+
 /**
  * Validates an ISO-8601 timestamp with an explicit timezone designator (Z or +-HH:MM)
  * and rejects calendar overflows (e.g. Feb 30 or month 13). Converts to canonical UTC ISO string.

@@ -22,13 +22,20 @@ import { TypedDynamicTable } from './typed-dynamic-table';
 import type { CorrectiveActionStatus } from '../core/corrective-actions';
 import type { AddCorrectiveActionCommentOutcome } from '../core/corrective-action-comment';
 import { buildCorrectiveActionCommentBody } from '../core/escalation-draft';
+import type {
+  CreateEscalationIssueOutcome,
+  EscalationIssueDraftPreview,
+} from '../core/escalation-issue';
 import type { LiveIssueAnalysis, LiveMatchedHistoricalIncident } from '../core/live-incident-service';
 import type {
   AddCorrectiveActionCommentPayload,
   AddCorrectiveActionCommentResponse,
+  CreateEscalationIssueResponse,
+  EscalationIssueActionPayload,
   IssuePanelContextPayload,
   IssuePanelContextResponse,
   LiveIssueAnalysisResponse,
+  PrepareEscalationIssueResponse,
 } from '../core/types';
 import { cleanDisplayTitle, computeAgeDays } from '../core/workspace-view-helpers';
 import { unwrapInvokeResponse } from './bridge-utils';
@@ -284,10 +291,12 @@ export function findUnfinishedWarning(
 }
 
 export interface PendingCommentModalState {
+  operationLabel: string;
   incidentIssueKey: string;
   targetActionIssueKey: string;
   actionSummary: string;
   matchedHistoricalIncidentKey: string;
+  isSampleDemoIssue: boolean;
   exactCommentText: string;
 }
 
@@ -295,6 +304,18 @@ export type SubmitCommentUiResult =
   | { status: 'ignored-double-click' }
   | { status: 'posted'; data: AddCorrectiveActionCommentOutcome }
   | { status: 'duplicate'; data: AddCorrectiveActionCommentOutcome }
+  | { status: 'permission-denied'; message: string }
+  | { status: 'error'; message: string };
+
+export type PrepareEscalationUiResult =
+  | { status: 'ready'; preview: EscalationIssueDraftPreview }
+  | { status: 'permission-denied'; message: string }
+  | { status: 'error'; message: string };
+
+export type SubmitEscalationUiResult =
+  | { status: 'ignored-double-click' }
+  | { status: 'created'; data: CreateEscalationIssueOutcome }
+  | { status: 'duplicate'; data: CreateEscalationIssueOutcome }
   | { status: 'permission-denied'; message: string }
   | { status: 'error'; message: string };
 
@@ -308,19 +329,123 @@ export function openAddCommentConfirmation(options: {
   action: LiveMatchedHistoricalIncident['correctiveActions'][number];
   nowIso?: string;
 }): PendingCommentModalState {
+  const isSampleDemoIssue = Boolean(
+    options.analysis.assessment.isSampleDemoIssue ||
+      options.analysis.assessment.simulatedOccurredAt ||
+      options.match.isSampleDemo ||
+      options.match.simulatedOccurredAt ||
+      options.action.isSimulatedChronology ||
+      options.action.isDueDateSimulated,
+  );
   return {
+    operationLabel: `Add Jira comment (POST /rest/api/3/issue/${options.action.issueKey}/comment)`,
     incidentIssueKey: options.analysis.assessment.issueKey,
     targetActionIssueKey: options.action.issueKey,
     actionSummary: cleanDisplayTitle(options.action.summary),
     matchedHistoricalIncidentKey: options.match.historicalIssueKey,
+    isSampleDemoIssue,
     exactCommentText: buildCorrectiveActionCommentBody({
       currentIncidentKey: options.analysis.assessment.issueKey,
       currentIncidentSummary: options.analysis.assessment.summary,
       match: options.match,
       action: options.action,
+      isSampleDemo: isSampleDemoIssue,
       nowIso: options.nowIso,
     }),
   };
+}
+
+/**
+ * Read-only preview loader when clicking "Create escalation issue".
+ * Performs zero Jira write operations before explicit modal confirmation.
+ */
+export async function openCreateEscalationConfirmation(options: {
+  incidentIssueKey: string;
+  invokeFn?: typeof invoke;
+}): Promise<PrepareEscalationUiResult> {
+  const invokeFn = options.invokeFn ?? invoke;
+  try {
+    const rawResponse = await invokeFn<
+      EscalationIssueActionPayload,
+      PrepareEscalationIssueResponse
+    >('prepareEscalationIssueDraft', {
+      incidentIssueKey: options.incidentIssueKey,
+    });
+    const response = unwrapInvokeResponse<PrepareEscalationIssueResponse>(rawResponse);
+
+    if ('error' in response && response.error) {
+      return {
+        status: isPermissionDeniedError(response.error) ? 'permission-denied' : 'error',
+        message: response.error,
+      };
+    }
+    if (!('data' in response) || !response.data) {
+      return {
+        status: 'error',
+        message: 'Escalation preview resolver returned an empty response.',
+      };
+    }
+    return { status: 'ready', preview: response.data };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to prepare escalation preview.';
+    return {
+      status: isPermissionDeniedError(msg) ? 'permission-denied' : 'error',
+      message: msg,
+    };
+  }
+}
+
+/**
+ * Confirmation submit handler for creating a Jira escalation issue with
+ * synchronous per-incident double-click protection.
+ */
+export async function submitConfirmedEscalationIssue(options: {
+  preview: EscalationIssueDraftPreview;
+  inFlightKeys: Set<string>;
+  invokeFn?: typeof invoke;
+}): Promise<SubmitEscalationUiResult> {
+  const key = options.preview.incidentIssueKey.trim().toUpperCase();
+  if (options.inFlightKeys.has(key)) {
+    return { status: 'ignored-double-click' };
+  }
+  options.inFlightKeys.add(key);
+  const invokeFn = options.invokeFn ?? invoke;
+
+  try {
+    const rawResponse = await invokeFn<
+      EscalationIssueActionPayload,
+      CreateEscalationIssueResponse
+    >('createEscalationIssue', {
+      incidentIssueKey: options.preview.incidentIssueKey,
+      requestedProjectKey: options.preview.projectKey,
+    });
+    const response = unwrapInvokeResponse<CreateEscalationIssueResponse>(rawResponse);
+
+    if ('error' in response && response.error) {
+      return {
+        status: isPermissionDeniedError(response.error) ? 'permission-denied' : 'error',
+        message: response.error,
+      };
+    }
+    if (!('data' in response) || !response.data) {
+      return {
+        status: 'error',
+        message: 'Escalation creation resolver returned an empty response.',
+      };
+    }
+
+    return response.data.duplicatePrevented
+      ? { status: 'duplicate', data: response.data }
+      : { status: 'created', data: response.data };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Failed to create Jira escalation issue.';
+    return {
+      status: isPermissionDeniedError(msg) ? 'permission-denied' : 'error',
+      message: msg,
+    };
+  } finally {
+    options.inFlightKeys.delete(key);
+  }
 }
 
 /**
@@ -400,6 +525,26 @@ export const IssuePanelPage = ({
   const [commentedKeys, setCommentedKeys] = useState<Record<string, boolean>>({});
   const inFlightCommentKeysRef = useRef<Set<string>>(new Set());
 
+  const [preparingEscalation, setPreparingEscalation] = useState<boolean>(false);
+  const [pendingEscalation, setPendingEscalation] = useState<EscalationIssueDraftPreview | null>(
+    null,
+  );
+  const [escalationSubmitting, setEscalationSubmitting] = useState<boolean>(false);
+  const [escalationModalError, setEscalationModalError] = useState<{
+    message: string;
+    isPermissionDenied: boolean;
+  } | null>(null);
+  const [escalationNotice, setEscalationNotice] = useState<{
+    appearance: 'success' | 'information' | 'warning' | 'error';
+    text: string;
+    issueKey?: string;
+    issueUrl?: string;
+  } | null>(null);
+  const [createdEscalation, setCreatedEscalation] = useState<CreateEscalationIssueOutcome | null>(
+    null,
+  );
+  const inFlightEscalationKeysRef = useRef<Set<string>>(new Set());
+
   const contextIssueKey = context !== undefined ? extractIssueKey(context) : null;
   const effectiveNowIso = clients?.nowIso ?? new Date().toISOString();
 
@@ -469,6 +614,74 @@ export const IssuePanelPage = ({
       isPermissionDenied: result.status === 'permission-denied',
     });
   }, [pendingComment, clients]);
+
+  const handleOpenEscalationModal = useCallback(async () => {
+    if (!analysis || preparingEscalation) return;
+    setPreparingEscalation(true);
+    setEscalationModalError(null);
+
+    const prep = await openCreateEscalationConfirmation({
+      incidentIssueKey: analysis.assessment.issueKey,
+      invokeFn: clients?.invokeFn,
+    });
+    setPreparingEscalation(false);
+
+    if (prep.status === 'ready') {
+      setPendingEscalation(prep.preview);
+      return;
+    }
+
+    setEscalationNotice({
+      appearance: prep.status === 'permission-denied' ? 'warning' : 'error',
+      text: prep.message,
+    });
+  }, [analysis, preparingEscalation, clients]);
+
+  const handleCloseEscalationModal = useCallback(() => {
+    if (escalationSubmitting) return;
+    setPendingEscalation(null);
+    setEscalationModalError(null);
+  }, [escalationSubmitting]);
+
+  const handleConfirmCreateEscalation = useCallback(async () => {
+    if (!pendingEscalation) return;
+    setEscalationSubmitting(true);
+    setEscalationModalError(null);
+
+    const result = await submitConfirmedEscalationIssue({
+      preview: pendingEscalation,
+      inFlightKeys: inFlightEscalationKeysRef.current,
+      invokeFn: clients?.invokeFn,
+    });
+
+    setEscalationSubmitting(false);
+
+    if (result.status === 'ignored-double-click') {
+      return;
+    }
+
+    if (result.status === 'created' || result.status === 'duplicate') {
+      setCreatedEscalation(result.data);
+      const hasLinkFailures = result.data.linkFailures.length > 0;
+      setEscalationNotice({
+        appearance: hasLinkFailures
+          ? 'warning'
+          : result.status === 'created'
+            ? 'success'
+            : 'information',
+        text: result.data.message,
+        issueKey: result.data.issueKey,
+        issueUrl: result.data.issueUrl,
+      });
+      setPendingEscalation(null);
+      return;
+    }
+
+    setEscalationModalError({
+      message: result.message,
+      isPermissionDenied: result.status === 'permission-denied',
+    });
+  }, [pendingEscalation, clients]);
 
   useEffect(() => {
     if (context === undefined) {
@@ -547,6 +760,7 @@ export const IssuePanelPage = ({
 
   const { assessment, matches, noMatchExplanation, limitations } = analysis;
   const unfinishedWarning = findUnfinishedWarning(matches, effectiveNowIso);
+  const hasUnfinishedActions = matches.some((m) => m.correctiveActions.some((a) => a.isUnfinished));
 
   return (
     <Stack space="space.200">
@@ -562,13 +776,43 @@ export const IssuePanelPage = ({
         </SectionMessage>
       )}
 
+      {escalationNotice && (
+        <SectionMessage appearance={escalationNotice.appearance} title="Escalation issue">
+          <Stack space="space.050">
+            <Text>{escalationNotice.text}</Text>
+            {escalationNotice.issueKey && escalationNotice.issueUrl && (
+              <Text>
+                <Link href={escalationNotice.issueUrl} openNewTab>
+                  {`Open ${escalationNotice.issueKey}`}
+                </Link>
+              </Text>
+            )}
+          </Stack>
+        </SectionMessage>
+      )}
+
       {/* Navigation + Incident Assessment Summary */}
       <Stack space="space.100">
         <Inline space="space.100" alignBlock="center" spread="space-between">
           <Heading size="small">Incident intelligence</Heading>
-          <Button appearance="subtle" onClick={handleOpenFullView}>
-            Open full view
-          </Button>
+          <Inline space="space.100" alignBlock="center">
+            {hasUnfinishedActions && (
+              <Button
+                appearance="primary"
+                isDisabled={preparingEscalation || Boolean(createdEscalation)}
+                onClick={() => void handleOpenEscalationModal()}
+              >
+                {createdEscalation
+                  ? `Escalation: ${createdEscalation.issueKey}`
+                  : preparingEscalation
+                    ? 'Preparing draft...'
+                    : 'Create escalation issue'}
+              </Button>
+            )}
+            <Button appearance="subtle" onClick={handleOpenFullView}>
+              Open full view
+            </Button>
+          </Inline>
         </Inline>
         <Inline space="space.100" alignBlock="center">
           <Text>
@@ -774,8 +1018,16 @@ export const IssuePanelPage = ({
             </ModalHeader>
             <ModalBody>
               <Stack space="space.150">
+                <Text>{`Operation: ${pendingComment.operationLabel}`}</Text>
                 <Text>{`Target issue: ${pendingComment.targetActionIssueKey} — ${pendingComment.actionSummary}`}</Text>
                 <Text>{`Linked from matched historical incident ${pendingComment.matchedHistoricalIncidentKey} for ${pendingComment.incidentIssueKey}.`}</Text>
+                {pendingComment.isSampleDemoIssue && (
+                  <SectionMessage appearance="warning" title="Simulated sample data notice">
+                    <Text>
+                      This comment references simulated RemedyTrace sample fixtures, not a real production incident.
+                    </Text>
+                  </SectionMessage>
+                )}
                 <SectionMessage appearance="information" title="Exact comment text to post">
                   <Stack space="space.050">
                     {pendingComment.exactCommentText.split('\n').map((line, idx) => (
@@ -816,6 +1068,76 @@ export const IssuePanelPage = ({
                 onClick={() => void handleConfirmPostComment()}
               >
                 {commentSubmitting ? 'Posting comment...' : 'Confirm and add comment'}
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
+
+        {pendingEscalation && (
+          <Modal onClose={handleCloseEscalationModal}>
+            <ModalHeader>
+              <ModalTitle>{`Confirm Jira escalation issue in ${pendingEscalation.projectKey}`}</ModalTitle>
+            </ModalHeader>
+            <ModalBody>
+              <Stack space="space.150">
+                <Text>{`Operation: ${pendingEscalation.operationLabel}`}</Text>
+                <Text>{`Project: ${pendingEscalation.projectKey} | Issue type: ${pendingEscalation.issueTypeName}`}</Text>
+                {pendingEscalation.isSampleDemoIssue && (
+                  <SectionMessage appearance="warning" title="Simulated sample data warning">
+                    <Text>
+                      You are creating a Jira issue derived from RemedyTrace simulated sample data, not a real production incident.
+                    </Text>
+                  </SectionMessage>
+                )}
+                <SectionMessage appearance="information" title="Proposed issue summary and description">
+                  <Stack space="space.050">
+                    <Text>{`Summary: ${pendingEscalation.summary}`}</Text>
+                    {pendingEscalation.description.split('\n').map((line, idx) => (
+                      <Text key={`esc-desc-${idx}`}>{line}</Text>
+                    ))}
+                  </Stack>
+                </SectionMessage>
+                <Stack space="space.050">
+                  <Text>{`Intended issue links (${pendingEscalation.linkTypeName ?? 'unavailable on site'}):`}</Text>
+                  {pendingEscalation.intendedLinks.map((link) => (
+                    <Text key={`esc-link-${link.targetKey}`}>
+                      {`- ${link.targetKey} (${link.roleLabel})`}
+                    </Text>
+                  ))}
+                </Stack>
+                <Text>
+                  Creates this Jira issue as your Jira user only after you click Confirm and create escalation issue.
+                </Text>
+                {escalationModalError && (
+                  <SectionMessage
+                    appearance={escalationModalError.isPermissionDenied ? 'warning' : 'error'}
+                    title={
+                      escalationModalError.isPermissionDenied
+                        ? 'Jira permission required'
+                        : 'Escalation creation failed'
+                    }
+                  >
+                    <Text>{escalationModalError.message}</Text>
+                  </SectionMessage>
+                )}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                appearance="subtle"
+                isDisabled={escalationSubmitting}
+                onClick={handleCloseEscalationModal}
+              >
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                isDisabled={escalationSubmitting || Boolean(createdEscalation)}
+                onClick={() => void handleConfirmCreateEscalation()}
+              >
+                {escalationSubmitting
+                  ? 'Creating escalation issue...'
+                  : 'Confirm and create escalation issue'}
               </Button>
             </ModalFooter>
           </Modal>

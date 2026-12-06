@@ -19,6 +19,8 @@ import {
 import type {
   AddCorrectiveActionCommentPayload,
   AddCorrectiveActionCommentResponse,
+  CreateEscalationIssueResponse,
+  EscalationIssueActionPayload,
   FoundationStatusResponse,
   GlobalIncidentOverviewResponse,
   IssuePanelContextPayload,
@@ -26,8 +28,13 @@ import type {
   JiraDiscoveryResponse,
   JiraSearchProofResponse,
   LiveIssueAnalysisResponse,
+  PrepareEscalationIssueResponse,
 } from '../core/types';
 import { executeAddCorrectiveActionComment } from '../core/corrective-action-comment';
+import {
+  executeCreateEscalationIssue,
+  prepareEscalationIssueDraft,
+} from '../core/escalation-issue';
 import type { WorkspaceMode, WorkspaceResponse } from '../core/workspace-types';
 import {
   executeDraftEscalation,
@@ -38,6 +45,7 @@ import {
 import {
   createAsUserJiraCommentGateway,
   createAsUserJiraDataSource,
+  createAsUserJiraEscalationGateway,
   formatJiraHttpError,
 } from '../jira/incident-client';
 import { runReadOnlyJiraDiscovery } from '../jira/jira-discovery-client';
@@ -567,6 +575,81 @@ resolver.define<AddCorrectiveActionCommentPayload, AddCorrectiveActionCommentRes
     } catch (error) {
       const message = formatJiraHttpError(error);
       console.error('addCorrectiveActionComment unexpected error:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<EscalationIssueActionPayload, PrepareEscalationIssueResponse>(
+  'prepareEscalationIssueDraft',
+  async ({ payload }): Promise<PrepareEscalationIssueResponse> => {
+    try {
+      const incidentIssueKey =
+        typeof payload?.incidentIssueKey === 'string' ? payload.incidentIssueKey.trim() : '';
+      const requestedProjectKey =
+        typeof payload?.requestedProjectKey === 'string'
+          ? payload.requestedProjectKey.trim()
+          : undefined;
+
+      const result = await prepareEscalationIssueDraft({
+        incidentIssueKey,
+        requestedProjectKey,
+        dataSource: createAsUserJiraDataSource(),
+        escalationGateway: createAsUserJiraEscalationGateway(),
+      });
+
+      if (!result.ok) {
+        return { error: result.error };
+      }
+
+      return { data: result.draft };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('prepareEscalationIssueDraft unexpected error:', message);
+      return { error: message };
+    }
+  },
+);
+
+resolver.define<EscalationIssueActionPayload, CreateEscalationIssueResponse>(
+  'createEscalationIssue',
+  async ({ payload }): Promise<CreateEscalationIssueResponse> => {
+    try {
+      const incidentIssueKey =
+        typeof payload?.incidentIssueKey === 'string' ? payload.incidentIssueKey.trim() : '';
+      const requestedProjectKey =
+        typeof payload?.requestedProjectKey === 'string'
+          ? payload.requestedProjectKey.trim()
+          : undefined;
+
+      const outcome = await executeCreateEscalationIssue({
+        incidentIssueKey,
+        requestedProjectKey,
+        dataSource: createAsUserJiraDataSource(),
+        escalationGateway: createAsUserJiraEscalationGateway(),
+      });
+
+      if (!outcome.ok) {
+        console.warn('createEscalationIssue rejected/failed:', {
+          incidentIssueKey,
+          errorType: outcome.errorType,
+        });
+        return { error: outcome.error };
+      }
+
+      console.info('createEscalationIssue completed', {
+        incidentIssueKey,
+        issueKey: outcome.issueKey,
+        created: outcome.created,
+        duplicatePrevented: outcome.duplicatePrevented,
+        linkedCount: outcome.linkedKeys.length,
+        linkFailureCount: outcome.linkFailures.length,
+      });
+
+      return { data: outcome };
+    } catch (error) {
+      const message = formatJiraHttpError(error);
+      console.error('createEscalationIssue unexpected error:', message);
       return { error: message };
     }
   },

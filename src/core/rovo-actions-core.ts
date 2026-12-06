@@ -37,11 +37,16 @@ function classifyRovoResultCategory(analysis: LiveIssueAnalysis): RovoResultCate
 }
 
 function detectSimulatedSampleData(analysis: LiveIssueAnalysis): boolean {
-  if (analysis.assessment.simulatedOccurredAt) return true;
+  if (analysis.assessment.isSampleDemoIssue || analysis.assessment.simulatedOccurredAt) return true;
+  if (/^\s*\[DEMO\]/i.test(analysis.assessment.summary)) return true;
   return analysis.matches.some(
     (m) =>
-      Boolean(m.simulatedOccurredAt) ||
-      m.correctiveActions.some((a) => Boolean(a.isSimulatedChronology || a.isDueDateSimulated)),
+      Boolean(m.isSampleDemo || m.simulatedOccurredAt || /^\s*\[DEMO\]/i.test(m.summary)) ||
+      m.correctiveActions.some(
+        (a) =>
+          Boolean(a.isSimulatedChronology || a.isDueDateSimulated) ||
+          /^\s*\[DEMO\]/i.test(a.summary),
+      ),
   );
 }
 

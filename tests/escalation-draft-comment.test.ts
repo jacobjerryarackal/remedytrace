@@ -394,5 +394,23 @@ describe('Phase 10: draft_escalation Rovo action & confirm-first Jira comment gu
       targetActionIssueKey: 'MOBL-12',
     });
     expect(postCallCount).toBe(2);
+
+    // Next day (ageDays increments by +1d) still caught by stable incident-pair signature -> zero POST calls
+    const nextDayDuplicateAttempt = await executeAddCorrectiveActionComment({
+      incidentIssueKey: 'MOBL-11',
+      targetActionIssueKey: 'MOBL-12',
+      dataSource: ds,
+      commentGateway: gateway,
+      nowIso: '2026-12-06T12:00:00.000Z',
+    });
+    expect(nextDayDuplicateAttempt).toMatchObject({
+      ok: true,
+      posted: false,
+      duplicatePrevented: true,
+    });
+    expect(postCallCount).toBe(2);
+    expect((firstPost as { commentText: string }).commentText).toContain(
+      'SIMULATED SAMPLE DATA',
+    );
   });
 });
