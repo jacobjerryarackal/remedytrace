@@ -2,6 +2,14 @@ app:
   id: ari:cloud:ecosystem::app/687cc33d-db4b-4248-87f0-9b91191d3b62
   runtime:
     name: nodejs24.x
+  rovo:
+    tag: remtrace
+    description: Read-only Jira incident similarity, unfinished corrective actions, and escalation drafts.
+    keywords:
+      - incident
+      - jira
+      - remediation
+      - sre
 
 modules:
   jira:globalPage:
@@ -60,6 +68,15 @@ modules:
         - Check RemedyTrace foundation status
       actions:
         - get_foundation_status
+        - find_similar_incidents
+        - get_linked_corrective_actions
+        - summarize_remediation_evidence
+        - draft_escalation
+
+  rovo:mcp:
+    - key: remedytrace-mcp
+      name: RemedyTrace MCP
+      tools:
         - find_similar_incidents
         - get_linked_corrective_actions
         - summarize_remediation_evidence

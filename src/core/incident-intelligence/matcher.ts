@@ -508,7 +508,9 @@ export function findSimilarIncidents(
     if (result.tier !== 'No strong match' && result.evidence.signals.length > 0) {
       scored.push({
         result,
-        createdMs: parseTimestampMs(incident.created),
+        createdMs: parseTimestampMs(
+          incident.metadata?.simulatedOccurredAt ?? incident.created,
+        ),
       });
     }
   }
