@@ -15,8 +15,9 @@ Recurring outages often happen not because teams failed to write postmortem acti
 - **Focused Overview (`jira:globalPage`):** Leads with a 3-stage focal progression (**Current incident → Matched earlier incident → Linked corrective action** showing owner/`Unassigned`, status, days open, and weighted signals), backed by a compact list of remaining matches.
 - **Side-by-Side Comparison & Highlighting:** Displays current and historical incidents side by side with shared evidence terms highlighted in summaries and descriptions, alongside raw score, exact feature weights, and weighted contributions.
 - **Unified Remediation View:** Combines corrective-action filtering (status, overdue, text search, service dropdown) with transparent sorting by **Recurrence evidence** (linked later matches), **Age open**, and **Status**, responsive across desktop, tablet, and mobile.
-- **Native Jira Issue Panel (`jira:issuePanel`):** Built with Forge UI Kit (`@forge/react`), showing matched precedent, signal weights, days open on linked corrective actions, clear unfinished warnings, permission-denied / no-match states, and an **Open full view** deep link.
-- **Read-Only Rovo Assistant (`rovo:agent`):** Exposes 4 strictly read-only (`actionVerb: GET`) actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`) with structured lookup failure reporting (`ISSUE_NOT_FOUND`, `INVALID_ISSUE_KEY`, `PERMISSION_DENIED`) separate from Jira sample-data operations.
+- **Native Jira Issue Panel (`jira:issuePanel`):** Built with Forge UI Kit (`@forge/react`), showing matched precedent, signal weights, days open on linked corrective actions, unfinished warnings, confirm-first **Add comment** and **Create escalation issue** actions (with persistent discovery of existing escalations), permission-denied / no-match states, and an **Open full view** deep link.
+- **Read-Only Rovo Assistant (`rovo:agent`):** Exposes **5** strictly read-only (`actionVerb: GET`) actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`) with structured lookup failure reporting (`ISSUE_NOT_FOUND`, `INVALID_ISSUE_KEY`, `PERMISSION_DENIED`) separate from confirmation-gated Jira UI writes.
+- **Atlassian Rovo MCP Server (`rovo:mcp`):** Declares `RemedyTrace MCP` (`app.rovo.tag: remtrace`) exposing **4** strictly read-only (`actionVerb: GET`) tools (`find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`), excluding `get_foundation_status` and all Jira write operations. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
 - **Isolated Demo Mode & Resumable Jira Sample Loader:** Switch offline anytime into **Demo Mode** (`DEMO DATA` banner, zero Jira calls), or load/remove the 25-incident + 7-action dataset into a chosen Jira project across 5 confirmation-gated, idempotent, bulk-API batches (`POST /rest/api/3/issue/bulk`) with HTTP 429 backoff.
 
 ---
@@ -25,27 +26,29 @@ Recurring outages often happen not because teams failed to write postmortem acti
 
 ```mermaid
 flowchart TB
-  subgraph JiraUI["Jira Cloud Surfaces"]
+  subgraph JiraUI["Jira Cloud Surfaces & Integrations"]
     GP["Custom UI Global Page (Vite + React + Tailwind)"]
-    IP["Native UI Kit Issue Panel (@forge/react)"]
+    IP["Native UI Kit Issue Panel (@forge/react, Confirm-First Writes)"]
     ROVO["Ask Rovo (RemedyTrace Assistant)"]
+    MCP["RemedyTrace MCP (rovo:mcp — 4 GET Tools)"]
   end
 
   subgraph ForgeBackend["Atlassian Forge Runtime (nodejs24.x)"]
-    RES["health-resolver (Workspace, Analysis, Sample Steps)"]
-    ACT["4 Read-Only Rovo Actions (actionVerb: GET)"]
+    RES["health-resolver (Workspace, Analysis, Confirm-First Writes, Sample Steps)"]
+    ACT["5 Read-Only Rovo Actions (actionVerb: GET)"]
     CORE["Deterministic Core Engine (src/core/ — Pure TypeScript)"]
     JCLIENT["Jira REST v3 Clients (api.asUser + HTTP 429 Backoff)"]
   end
 
   subgraph JiraCloud["Atlassian Jira Cloud REST API v3"]
-    READ["Search JQL, Issue Metadata, Link Types (read:jira-work)"]
-    WRITE["Bulk Issue Create, Issue Link, Transition, Delete (write:jira-work)"]
+    READ["Search JQL, Issue/Link/Type Metadata, Issue Properties (read:jira-work)"]
+    WRITE["Confirm-First Comments, Escalation Issues & Links, Sample Bulk Data (write:jira-work)"]
   end
 
   GP --> RES
   IP --> RES
   ROVO --> ACT
+  MCP --> ACT
   RES --> CORE
   ACT --> CORE
   RES --> JCLIENT
@@ -57,7 +60,7 @@ flowchart TB
 ### Security & Permissions Guarantee
 - **Declared Forge Scopes (`manifest.yml`):** Strictly `read:jira-work` and `write:jira-work`.
 - **Zero External Egress / External DB:** No `permissions.external` declarations, no `@forge/kvs` / `@forge/storage` database copies, and zero outbound external `fetch` calls.
-- **Confirmation-Gated Writes:** Live matching and Rovo actions only read Jira via `api.asUser()`. Creating or removing `remedytrace-demo` sample records requires explicit user confirmation dialogs, and deletion verifies the `remedytrace-demo` label on every candidate before deleting.
+- **Confirmation-Gated Writes:** Live matching, Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only `GET` Jira lookups via `api.asUser()`. Posting comments, creating escalation issues, or loading/removing `remedytrace-demo` sample records are restricted to Jira UI confirmation modals with server-side validation and duplicate guards.
 
 ---
 
