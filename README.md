@@ -166,6 +166,12 @@ For fresh Jira Cloud site judge setup, see **[docs/JUDGE_TESTING.md](docs/JUDGE_
 
 ---
 
+## Privacy Policy
+
+See [PRIVACY.md](PRIVACY.md) for RemedyTrace's public privacy policy covering Jira REST API data access (`api.asUser()`), zero app database/browser storage, confirmation-gated writes, Rovo/MCP data handling, Forge operational logging, and developer contact details.
+
+---
+
 ## Attribution
 
 - UI engineering principles, antipattern detection, and multi-viewport craft reviews used **Impeccable** (formerly **unslop**, Apache 2.0 License, by Paul Bakaus): [impeccable.style](https://impeccable.style) · [github.com/pbakaus/impeccable](https://github.com/pbakaus/impeccable)
