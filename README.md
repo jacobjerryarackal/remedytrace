@@ -157,6 +157,12 @@ For fresh Jira Cloud site judge setup, see **[docs/JUDGE_TESTING.md](docs/JUDGE_
 
 ---
 
+## Considered and Deferred
+
+- **Atlassian Teamwork Graph (`Phase 12`, `requestTeamworkGraph`):** Investigated during Stage 1 feasibility analysis (see [docs/TEAMWORK_GRAPH_FEASIBILITY.md](docs/TEAMWORK_GRAPH_FEASIBILITY.md)) and intentionally **deferred**. Declaring `read:graph:*` scopes requires **Organization Administrator** permissions to install or upgrade the app, creating an unnecessary installation constraint for external judges evaluating RemedyTrace via a Forge installation link. Existing Jira REST API v3 `issuelinks`, subtasks, and explicit metadata already provide the authoritative incident and corrective-action relationships RemedyTrace requires. RemedyTrace does not claim Teamwork Graph integration or Teamwork Graph bonus eligibility.
+
+---
+
 ## Attribution
 
 - UI engineering principles, antipattern detection, and multi-viewport craft reviews used **Impeccable** (formerly **unslop**, Apache 2.0 License, by Paul Bakaus): [impeccable.style](https://impeccable.style) · [github.com/pbakaus/impeccable](https://github.com/pbakaus/impeccable)
