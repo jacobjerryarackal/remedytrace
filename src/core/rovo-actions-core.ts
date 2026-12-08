@@ -1,5 +1,6 @@
 import {
   analyzeLiveJiraIssue,
+  type ExistingEscalationStatus,
   type JiraReadDataSource,
   type LiveIssueAnalysis,
 } from './live-incident-service';
@@ -7,6 +8,27 @@ import {
   buildEscalationDraft,
   NOTHING_WRITTEN_STATEMENT,
 } from './escalation-draft';
+import { DEFAULT_MATCHING_CONFIG } from './incident-intelligence/config';
+
+function getConfiguredThresholds() {
+  return {
+    possible: DEFAULT_MATCHING_CONFIG.thresholds.possible,
+    strong: DEFAULT_MATCHING_CONFIG.thresholds.strong,
+  };
+}
+
+function buildEscalationContextPayload(analysis: LiveIssueAnalysis) {
+  const existingEscalations = analysis.existingEscalations ?? [];
+  const existingEscalation = analysis.existingEscalation ?? existingEscalations[0] ?? null;
+  const existingEscalationStatus: ExistingEscalationStatus =
+    analysis.existingEscalationStatus ?? (existingEscalation ? 'found' : 'none-found');
+  return {
+    existingEscalationStatus,
+    existingEscalationLookupError: analysis.existingEscalationLookupError ?? null,
+    existingEscalation,
+    existingEscalations,
+  };
+}
 
 export type RovoLookupErrorType =
   | 'INVALID_ISSUE_KEY'
@@ -89,6 +111,11 @@ export function buildRovoLookupFailure(options: {
   lookupFailed: true;
   analysisStatus: 'lookup-failed';
   resultCategory: 'lookup-failed';
+  thresholds: { possible: number; strong: number };
+  existingEscalationStatus: 'lookup-failed';
+  existingEscalationLookupError: string;
+  existingEscalation: null;
+  existingEscalations: [];
   errorType: RovoLookupErrorType;
   issueKey: string | null;
   error: string;
@@ -134,6 +161,11 @@ export function buildRovoLookupFailure(options: {
     errorType,
     issueKey: options.issueKey,
     resultCategory: 'lookup-failed' as const,
+    thresholds: getConfiguredThresholds(),
+    existingEscalationStatus: 'lookup-failed' as const,
+    existingEscalationLookupError: detail,
+    existingEscalation: null,
+    existingEscalations: [],
     error: detail,
   };
 }
@@ -146,6 +178,11 @@ function validateKeyOrFailure(
   lookupFailed: true;
   analysisStatus: 'lookup-failed';
   resultCategory: 'lookup-failed';
+  thresholds: { possible: number; strong: number };
+  existingEscalationStatus: 'lookup-failed';
+  existingEscalationLookupError: string;
+  existingEscalation: null;
+  existingEscalations: [];
   errorType: 'INVALID_ISSUE_KEY';
   issueKey: string | null;
   error: string;
@@ -159,20 +196,31 @@ function validateKeyOrFailure(
       lookupFailed: true,
       analysisStatus: 'lookup-failed',
       resultCategory: 'lookup-failed' as const,
+      thresholds: getConfiguredThresholds(),
+      existingEscalationStatus: 'lookup-failed' as const,
+      existingEscalationLookupError: missingMessage,
+      existingEscalation: null,
+      existingEscalations: [],
       errorType: 'INVALID_ISSUE_KEY',
       issueKey: null,
       error: missingMessage,
     };
   }
   if (!isValidJiraIssueKey(issueKey)) {
+    const error = `Invalid Jira issue key "${issueKey}". Expected standard PROJECT-123 format.`;
     return {
       ok: false,
       lookupFailed: true,
       analysisStatus: 'lookup-failed',
       resultCategory: 'lookup-failed' as const,
+      thresholds: getConfiguredThresholds(),
+      existingEscalationStatus: 'lookup-failed' as const,
+      existingEscalationLookupError: error,
+      existingEscalation: null,
+      existingEscalations: [],
       errorType: 'INVALID_ISSUE_KEY',
       issueKey,
-      error: `Invalid Jira issue key "${issueKey}". Expected standard PROJECT-123 format.`,
+      error,
     };
   }
   return null;
@@ -199,6 +247,8 @@ export async function executeFindSimilarIncidents(
       lookupFailed: false,
       sourceAction: 'find_similar_incidents' as const,
       resultCategory,
+      thresholds: getConfiguredThresholds(),
+      ...buildEscalationContextPayload(analysis),
       isSimulatedSampleData,
       chronologyNote: isSimulatedSampleData
         ? 'Sample fixtures carry simulated chronological timestamps and corrective-action ages for ordering/testing; actualCreatedAt retains the real Jira creation timestamp.'
@@ -293,6 +343,8 @@ export async function executeGetLinkedCorrectiveActions(
       lookupFailed: false,
       sourceAction: 'get_linked_corrective_actions' as const,
       resultCategory,
+      thresholds: getConfiguredThresholds(),
+      ...buildEscalationContextPayload(analysis),
       isSimulatedSampleData,
       chronologyNote: isSimulatedSampleData
         ? 'Sample corrective actions carry simulated opened/due timestamps for age testing; actualCreatedAt retains the real Jira creation timestamp.'
@@ -344,6 +396,8 @@ export async function executeSummarizeRemediationEvidence(
       lookupFailed: false,
       sourceAction: 'summarize_remediation_evidence' as const,
       resultCategory,
+      thresholds: getConfiguredThresholds(),
+      ...buildEscalationContextPayload(analysis),
       isSimulatedSampleData,
       chronologyNote: isSimulatedSampleData
         ? 'Sample fixtures carry simulated chronological timestamps and corrective-action ages; real Jira creation timestamps remain unchanged.'
@@ -421,6 +475,33 @@ export async function executeDraftEscalation(
     const analysis = await analyzeLiveJiraIssue({ issueKey: issueKey!, dataSource, nowIso });
     const resultCategory = classifyRovoResultCategory(analysis);
     const isSimulatedSampleData = detectSimulatedSampleData(analysis);
+    const thresholds = getConfiguredThresholds();
+    const escalationContext = buildEscalationContextPayload(analysis);
+
+    if (escalationContext.existingEscalation) {
+      const existing = escalationContext.existingEscalation;
+      return {
+        ok: true,
+        lookupFailed: false,
+        sourceAction: 'draft_escalation' as const,
+        resultCategory,
+        thresholds,
+        ...escalationContext,
+        draftCreated: false,
+        duplicatePrevented: true,
+        writePerformed: false as const,
+        nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+        isSimulatedSampleData: existing.isSampleDemoIssue || isSimulatedSampleData,
+        issueKey: analysis.assessment.issueKey,
+        analysisStatus: analysis.assessment.analysisStatus,
+        evaluatedCandidateCount: analysis.assessment.evaluatedCandidateCount,
+        draft: null,
+        title: null,
+        body: null,
+        message: `Existing escalation ${existing.issueKey} (${existing.status ?? 'Unknown status'}) already covers ${analysis.assessment.issueKey} -> ${existing.earlierIncidentKey}; skipped creating a duplicate escalation draft. ${NOTHING_WRITTEN_STATEMENT}`,
+      };
+    }
+
     const draft = buildEscalationDraft(analysis, nowIso);
 
     if (!draft) {
@@ -429,7 +510,10 @@ export async function executeDraftEscalation(
         lookupFailed: false,
         sourceAction: 'draft_escalation' as const,
         resultCategory,
+        thresholds,
+        ...escalationContext,
         draftCreated: false,
+        duplicatePrevented: false,
         writePerformed: false as const,
         nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
         isSimulatedSampleData,
@@ -452,7 +536,10 @@ export async function executeDraftEscalation(
       lookupFailed: false,
       sourceAction: 'draft_escalation' as const,
       resultCategory,
+      thresholds,
+      ...escalationContext,
       draftCreated: true,
+      duplicatePrevented: false,
       writePerformed: false as const,
       nothingWrittenStatement: draft.nothingWrittenStatement,
       isSimulatedSampleData: draft.isSimulatedSampleData || isSimulatedSampleData,

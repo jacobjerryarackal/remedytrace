@@ -37,6 +37,9 @@ export async function findSimilarIncidentsAction(payload: unknown = {}, context:
     issueKey: issueKey ?? 'missing',
     ok: result.ok,
     analysisStatus: result.analysisStatus,
+    existingEscalationStatus: result.existingEscalationStatus,
+    existingEscalationKey: result.existingEscalation?.issueKey ?? null,
+    hasThresholds: Boolean(result.thresholds),
     errorType: 'errorType' in result ? result.errorType : null,
   });
   return result;
@@ -53,6 +56,9 @@ export async function getLinkedCorrectiveActionsAction(
     issueKey: issueKey ?? 'missing',
     ok: result.ok,
     analysisStatus: result.analysisStatus,
+    existingEscalationStatus: result.existingEscalationStatus,
+    existingEscalationKey: result.existingEscalation?.issueKey ?? null,
+    hasThresholds: Boolean(result.thresholds),
     errorType: 'errorType' in result ? result.errorType : null,
   });
   return result;
@@ -74,6 +80,10 @@ export async function draftEscalationAction(payload: unknown = {}, context: unkn
     ok: result.ok,
     analysisStatus: result.analysisStatus,
     draftCreated: 'draftCreated' in result ? result.draftCreated : false,
+    duplicatePrevented: 'duplicatePrevented' in result ? result.duplicatePrevented : false,
+    existingEscalationStatus: result.existingEscalationStatus,
+    existingEscalationKey: result.existingEscalation?.issueKey ?? null,
+    hasThresholds: Boolean(result.thresholds),
     errorType: 'errorType' in result ? result.errorType : null,
   });
   return result;
@@ -89,6 +99,9 @@ export async function summarizeRemediationEvidenceAction(
     issueKey: issueKey ?? 'missing',
     ok: result.ok,
     analysisStatus: result.analysisStatus,
+    existingEscalationStatus: result.existingEscalationStatus,
+    existingEscalationKey: result.existingEscalation?.issueKey ?? null,
+    hasThresholds: Boolean(result.thresholds),
     errorType: 'errorType' in result ? result.errorType : null,
   });
   return result;

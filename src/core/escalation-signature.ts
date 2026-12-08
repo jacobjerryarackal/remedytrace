@@ -21,6 +21,8 @@ export interface DiscoveredEscalationIssue {
   issueType: string | null;
   earlierIncidentKey: string;
   signature: string;
+  linkedIncidentKeys?: string[];
+  linkedCorrectiveActionKeys?: string[];
   isSampleDemoIssue: boolean;
   discoveryBasis: 'issue-link' | 'issue-property' | 'jql-fallback';
 }
@@ -189,6 +191,7 @@ export function validateEscalationCandidateForIncident(options: {
   currentIncidentKey: string;
   currentProjectKey: string | null;
   matchedHistoricalKeys: ReadonlySet<string>;
+  knownCorrectiveActionKeys?: ReadonlySet<string>;
   discoveryBasis: DiscoveredEscalationIssue['discoveryBasis'];
   requireRelationshipOrLabel?: boolean;
   eligibilityConfig?: IncidentEligibilityConfig;
@@ -244,6 +247,14 @@ export function validateEscalationCandidateForIncident(options: {
     }
   }
 
+  const uniqueLinkedKeys = Array.from(new Set(details.linkedIssueKeys));
+  const linkedIncidentKeys = uniqueLinkedKeys.filter(
+    (k) => k === currentKey || options.matchedHistoricalKeys.has(k),
+  );
+  const linkedCorrectiveActionKeys = options.knownCorrectiveActionKeys
+    ? uniqueLinkedKeys.filter((k) => options.knownCorrectiveActionKeys!.has(k))
+    : [];
+
   return {
     issueKey: details.key,
     issueUrl: buildBrowseUrl(details.key),
@@ -253,6 +264,8 @@ export function validateEscalationCandidateForIncident(options: {
     issueType: details.issueType,
     earlierIncidentKey: matchedSig.earlierIncidentKey,
     signature: matchedSig.signature,
+    linkedIncidentKeys,
+    linkedCorrectiveActionKeys,
     isSampleDemoIssue: details.isSampleDemoIssue,
     discoveryBasis: options.discoveryBasis,
   };

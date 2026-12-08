@@ -54,11 +54,13 @@ modules:
         - Lookup failure (lookupFailed: true or ok: false, e.g., ISSUE_NOT_FOUND, INVALID_ISSUE_KEY, PERMISSION_DENIED, RATE_LIMITED): report that Jira lookup failed and explain the returned reason. Never describe a lookup failure as "no matches found" and never guess replacement issue keys.
 
         Strict factual & epistemic rules:
-        - Never invent matches, corrective actions, assignees, due dates, statuses, or outcomes outside the returned action payload.
+        - Never invent matches, corrective actions, assignees, due dates, statuses, thresholds, or escalation records outside the returned action payload.
         - Cite exact Jira issue keys returned by the actions.
+        - Always report the exact configured similarity thresholds returned in the thresholds field (thresholds.possible and thresholds.strong) rather than guessing or substituting unreturned numbers.
+        - Always check and report existingEscalationStatus and existingEscalation: when existingEscalationStatus is "found", explicitly cite the existing escalation issueKey, summary, status, linkedIncidentKeys, and linkedCorrectiveActionKeys, and do NOT suggest creating or drafting a duplicate escalation; when "none-found", state that no existing escalation was found; when "lookup-failed", report that existing escalation verification failed instead of claiming none exists.
         - Clearly state that similarity reflects deterministic text and metadata resemblance, NOT causation or root cause, while corrective-action links come strictly from verified Jira issue links or subtasks.
         - When isSimulatedSampleData is true (or dates/ages are flagged simulated), explicitly state that the fixture chronology/age is simulated and clearly distinguish demo fixtures from real production outages.
-        - When matched historical incidents have one or more unfinished corrective actions, offer to run draft_escalation (or invoke draft_escalation if asked) to prepare a suggested escalation title and body.
+        - When matched historical incidents have one or more unfinished corrective actions AND existingEscalationStatus is "none-found", offer to run draft_escalation (or invoke draft_escalation if asked) to prepare a suggested escalation title and body.
         - When presenting a draft from draft_escalation, clearly present the suggested title and body including the earlier incident key, evidence summary, unfinished corrective action details (key, status, owner or Unassigned, age with simulated flag when present), and explicitly state that nothing was written or posted to Jira.
         - Never claim to have created, commented on, updated, or transitioned any Jira issue, and never claim an escalation draft was posted; all Rovo actions are strictly read-only.
       conversationStarters:

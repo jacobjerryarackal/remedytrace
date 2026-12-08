@@ -69,6 +69,7 @@ export const CORRECTIVE_ACTION_FETCH_FIELDS = [
   'duedate',
   'created',
   'project',
+  'issuelinks',
 ] as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {

@@ -52,7 +52,7 @@ Per Atlassian's Forge `rovo:mcp` documentation:
 - Atlassian defines a **single endpoint format** (`https://mcp.atlassian.com/forge/<appId>`) per app ID rather than separate `/development` vs. `/production` URLs.
 - Access and tool toggles are managed **per app installation (per site)** in Atlassian Administration (**Connected apps**), and OAuth 2.1 binds a connecting client to the authorized Jira Cloud site where the app is installed.
 - If multiple Atlassian products on a tenant carry different versions of the same app, Atlassian notes the exposed tools reflect the latest app version.
-- **Current RemedyTrace state:** Phase 11 (`rovo:mcp`) is deployed to the Forge **`development`** environment (installed on your development Jira site), while **`production`** remains on `v2.2.0` (`v0.10.0`, prior to `rovo:mcp`) without a site installation. Production site usage requires deploying to `production` and installing that version on the target Jira site.
+- **Current RemedyTrace state:** Historically, **`v2.2.0`** (`v0.10.0`) predated `rovo:mcp` before **`v0.11.0`** promoted `rovo:mcp` and `rovo:agent` to **`production`** (currently deployed version **`2.3.0`**). The **`development`** environment (currently **`4.10.0`**) runs the latest verified release candidate — adding authoritative similarity threshold reporting (`possible: 0.36`, `strong: 0.54`), `issuelinks`-aware existing-escalation discovery, explicit `found` / `none-found` / `lookup-failed` status tracking, and duplicate `draft_escalation` suppression — verified live via Rovo Assistant and MCP Inspector against the development site prior to `production` promotion.
 
 ---
 

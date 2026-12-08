@@ -12,8 +12,8 @@
 
 ## 2. Production Installation Link Status
 
-- **Production installation link:** `[PRODUCTION_INSTALL_URL_PENDING_DISTRIBUTION_CONFIGURATION]`
-- RemedyTrace must have distribution/sharing enabled in the Atlassian Developer Console (`Distribution -> Share with external sites` or Marketplace) before an external site administrator can install the production build via a shareable installation link. Until distribution settings are configured and verified, external site installation links are marked pending.
+- **Production installation link:** *Pending distribution configuration* (no shareable production installation URL has been published yet).
+- RemedyTrace must have distribution/sharing enabled in the Atlassian Developer Console (`Distribution -> Share with external sites` or Marketplace) before an external site administrator can install the production build via a shareable installation link. Until distribution settings are configured and verified, external site installation links remain pending and unpublished.
 
 ## 3. Installation Instructions (Fresh Jira Cloud Site)
 

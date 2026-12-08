@@ -232,9 +232,11 @@ export function createAsUserJiraDataSource(
     for (const rawKey of keys) {
       const key = rawKey.trim();
       if (!key) continue;
-      // Only reuse cached issue if it already includes assignee/duedate or fetch fresh batch
       const cached = issueCache.get(key);
-      if (cached && cached.fields && 'assignee' in cached.fields && 'duedate' in cached.fields) {
+      const hasAllRequestedFields =
+        cached?.fields &&
+        fields.every((field) => field in (cached.fields as Record<string, unknown>));
+      if (cached && hasAllRequestedFields) {
         result.set(key, cached);
       } else if (!missingKeys.includes(key)) {
         missingKeys.push(key);
@@ -262,8 +264,11 @@ export function createAsUserJiraDataSource(
       });
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 429 || response.status >= 500) {
+          throw new Error(await readHttpFailure(response, 'fetching linked Jira issues'));
+        }
         // Gracefully fall back if a single inaccessible key rejects batch query;
-        // fallback per-key with best-effort user permission tolerance.
+        // fallback per-key with best-effort user permission tolerance for 403/404.
         for (const singleKey of chunk) {
           const singleResp = await requestJiraFn(
             route`/rest/api/3/issue/${singleKey}?fields=${fields.join(',')}`,
@@ -275,6 +280,14 @@ export function createAsUserJiraDataSource(
           if (singleResp.ok) {
             const parsed = asIssue(await singleResp.json());
             result.set(parsed.key, parsed);
+          } else if (
+            singleResp.status === 401 ||
+            singleResp.status === 429 ||
+            singleResp.status >= 500
+          ) {
+            throw new Error(
+              await readHttpFailure(singleResp, `fetching linked issue ${singleKey}`),
+            );
           }
         }
         continue;
