@@ -330,4 +330,48 @@ describe('incident matcher and explainability engine', () => {
     expect(response.hasMatch).toBe(false);
     expect(response.matches).toEqual([]);
   });
+
+  it('distinguishes Jira components vs svc-* label fallback provenance accurately', () => {
+    const svcLabelOnlyCurrent = makeIncident({
+      key: 'SAM1-34',
+      summary: 'payments-gateway signature verification failed HTTP 403',
+      description: 'SETTLEMENT_SIGNING_SECRET missing in deploy env.',
+      components: [],
+      labels: ['incident', 'svc-payments-gateway'],
+      issueType: 'Task',
+    });
+
+    const svcLabelOnlyEarlier = makeIncident({
+      key: 'SAM1-15',
+      summary: 'payments-gateway capture HTTP 403 missing SETTLEMENT_SIGNING_SECRET',
+      description: 'Canary rollout omitted SETTLEMENT_SIGNING_SECRET causing HMAC 403.',
+      components: [],
+      labels: ['incident', 'svc-payments-gateway'],
+      issueType: 'Task',
+    });
+
+    const svcOnlyMatch = findSimilarIncidents(svcLabelOnlyCurrent, [svcLabelOnlyEarlier]).matches[0];
+    expect(svcOnlyMatch.evidence.contributingFields).toContain('labels');
+    expect(svcOnlyMatch.evidence.contributingFields).not.toContain('components');
+    const svcSignal = svcOnlyMatch.evidence.signals.find((s) => s.kind === 'component-overlap');
+    expect(svcSignal?.label).toBe('Shared service label (svc-* fallback)');
+    expect(svcSignal?.detail).toContain('svc-payments-gateway');
+    expect(svcSignal?.detail).toContain('Jira components field is empty');
+
+    const nativeCompEarlier = makeIncident({
+      key: 'REAL-10',
+      summary: 'payments-gateway capture HTTP 403 missing SETTLEMENT_SIGNING_SECRET',
+      description: 'Canary rollout omitted SETTLEMENT_SIGNING_SECRET causing HMAC 403.',
+      components: ['payments-gateway'],
+      labels: ['incident'],
+      issueType: 'Incident',
+    });
+
+    const mixedMatch = findSimilarIncidents(svcLabelOnlyCurrent, [nativeCompEarlier]).matches[0];
+    expect(mixedMatch.evidence.contributingFields).toEqual(
+      expect.arrayContaining(['components', 'labels']),
+    );
+    const mixedSignal = mixedMatch.evidence.signals.find((s) => s.kind === 'component-overlap');
+    expect(mixedSignal?.label).toBe('Shared service identifier (component & svc-* label)');
+  });
 });

@@ -27,21 +27,42 @@ function normalizeKey(key: string): string {
   return key.trim().toUpperCase();
 }
 
-function extractEffectiveComponents(incident: Incident): string[] {
-  const set = new Set<string>();
+interface ComponentSources {
+  nativeComponents: Set<string>;
+  svcLabelComponents: Set<string>;
+  effective: string[];
+}
+
+function extractComponentSources(incident: Incident): ComponentSources {
+  const nativeComponents = new Set<string>();
+  const svcLabelComponents = new Set<string>();
+  const effectiveSet = new Set<string>();
+
   for (const comp of incident.components) {
     const clean = comp.trim().toLowerCase();
     if (clean) {
-      set.add(clean);
+      nativeComponents.add(clean);
+      effectiveSet.add(clean);
     }
   }
   for (const label of incident.labels) {
     const clean = label.trim().toLowerCase();
     if (clean.startsWith('svc-') && clean.length > 4) {
-      set.add(clean.slice(4));
+      const stripped = clean.slice(4);
+      svcLabelComponents.add(stripped);
+      effectiveSet.add(stripped);
     }
   }
-  return Array.from(set).sort();
+
+  return {
+    nativeComponents,
+    svcLabelComponents,
+    effective: Array.from(effectiveSet).sort(),
+  };
+}
+
+function extractEffectiveComponents(incident: Incident): string[] {
+  return extractComponentSources(incident).effective;
 }
 
 function extractComparableLabels(
@@ -64,6 +85,7 @@ interface IncidentFeatureCache {
   description: ExtractedTextFeatures;
   combinedTerms: string[];
   combinedSymptoms: string[];
+  componentSources: ComponentSources;
   components: string[];
   labels: string[];
 }
@@ -81,13 +103,15 @@ function buildFeatureCache(
   const combinedSymptoms = Array.from(
     new Set([...summary.symptoms, ...description.symptoms]),
   ).sort();
+  const componentSources = extractComponentSources(incident);
 
   return {
     summary,
     description,
     combinedTerms,
     combinedSymptoms,
-    components: extractEffectiveComponents(incident),
+    componentSources,
+    components: componentSources.effective,
     labels: extractComparableLabels(incident, ignoredLabels),
   };
 }
@@ -184,15 +208,42 @@ export function compareIncidents(
   const contributingFieldSet = new Set<ContributingField>();
   const limitations = collectMissingDataLimitations(current, candidate);
 
-  // 1. Component / Service overlap
+  // 1. Component / Service overlap (explicitly tracks Jira components vs svc-* label provenance)
   const compOverlap = computeWeightedSetJaccard(cur.components, cand.components);
   const compWeighted = compOverlap.score * config.weights.componentOverlap;
   if (compOverlap.score > MIN_SIGNAL_SCORE) {
-    contributingFieldSet.add('components');
+    const matchedFromNative = compOverlap.matchedItems.some(
+      (item) =>
+        cur.componentSources.nativeComponents.has(item) ||
+        cand.componentSources.nativeComponents.has(item),
+    );
+    const matchedFromSvcLabel = compOverlap.matchedItems.some(
+      (item) =>
+        cur.componentSources.svcLabelComponents.has(item) ||
+        cand.componentSources.svcLabelComponents.has(item),
+    );
+
+    if (matchedFromNative) {
+      contributingFieldSet.add('components');
+    }
+    if (matchedFromSvcLabel) {
+      contributingFieldSet.add('labels');
+    }
+
+    let label = 'Same affected component';
+    let detail = `Shared service/component: ${compOverlap.matchedItems.join(', ')}`;
+    if (!matchedFromNative && matchedFromSvcLabel) {
+      label = 'Shared service label (svc-* fallback)';
+      detail = `Shared service identifier from Jira labels (${compOverlap.matchedItems.map((c) => `svc-${c}`).join(', ')}); Jira components field is empty`;
+    } else if (matchedFromNative && matchedFromSvcLabel) {
+      label = 'Shared service identifier (component & svc-* label)';
+      detail = `Shared service/component: ${compOverlap.matchedItems.join(', ')} (matched across Jira components and svc-* labels)`;
+    }
+
     signals.push({
       kind: 'component-overlap',
-      label: 'Same affected component',
-      detail: `Shared service/component: ${compOverlap.matchedItems.join(', ')}`,
+      label,
+      detail,
       rawScore: round4(compOverlap.score),
       weight: config.weights.componentOverlap,
       weightedContribution: round4(compWeighted),

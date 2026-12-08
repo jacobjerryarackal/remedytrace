@@ -300,7 +300,10 @@ describe('SAM1 Rovo Agent threshold transparency & existing escalation audit', (
         historicalIssueKey: string;
         tier: string;
         similarityScore: number;
+        evidenceReasons: string[];
+        contributingFields: string[];
       }>;
+      limitations: string[];
     };
 
     expect(findRes.ok).toBe(true);
@@ -315,6 +318,18 @@ describe('SAM1 Rovo Agent threshold transparency & existing escalation audit', (
       tier: 'Strong',
       similarityScore: 0.6596,
     });
+    expect(findRes.matches[0].contributingFields).toContain('labels');
+    expect(findRes.matches[0].contributingFields).not.toContain('components');
+    expect(
+      findRes.matches[0].evidenceReasons.some((r) =>
+        r.includes('svc-payments-gateway') && r.includes('Jira components field is empty'),
+      ),
+    ).toBe(true);
+    expect(
+      findRes.limitations.some((l) =>
+        l.includes('Jira components field is empty; using svc-* label fallback'),
+      ),
+    ).toBe(true);
 
     expect(findRes.existingEscalationStatus).toBe('found');
     expect(findRes.existingEscalationLookupError).toBeNull();

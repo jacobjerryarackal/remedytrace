@@ -550,8 +550,17 @@ export async function analyzeLiveJiraIssue(options: {
     );
   }
   if (currentIncident.metadata && !currentIncident.metadata.isComplete) {
+    const svcLabels = currentIncident.labels.filter(
+      (label) => label.trim().toLowerCase().startsWith('svc-') && label.trim().length > 4,
+    );
+    const missingDescriptors = currentIncident.metadata.missingFields.map((field) => {
+      if (field === 'components' && svcLabels.length > 0) {
+        return `components (Jira components field is empty; using svc-* label fallback from fields.labels: ${svcLabels.join(', ')})`;
+      }
+      return field;
+    });
     limitations.push(
-      `Current issue ${currentIncident.key} is missing: ${currentIncident.metadata.missingFields.join(', ')}.`,
+      `Current issue ${currentIncident.key} is missing: ${missingDescriptors.join(', ')}.`,
     );
   }
 
