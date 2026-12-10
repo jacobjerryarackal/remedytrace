@@ -298,13 +298,33 @@ async function run() {
     await page.screenshot({ path: remDesktopShot, fullPage: true });
     results.screenshots.push(remDesktopShot);
 
-    // F) Assistant clarifies read-only Rovo vs confirmation-gated sample writes
+    // F) Assistant accurately distinguishes 4 read-only MCP tools, Rovo Agent actions (incl. confirmation-gated create_escalation), and remedytrace-triage-skill
     await page.getByRole('link', { name: 'Assistant', exact: true }).click();
     await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor();
+    await page.getByTestId('rovo-agent-section').waitFor();
+    await page.getByTestId('rovo-skill-section').waitFor();
+    await page.getByTestId('rovo-mcp-section').waitFor();
     const rovoBody = await page.locator('body').innerText();
     if (!rovoBody.includes('separate from confirmation-gated')) {
-      throw new Error('Assistant page did not clarify Rovo separation from sample-data operations');
+      throw new Error('Assistant page did not clarify Rovo separation from modal/sample operations');
     }
+    if (rovoBody.includes('0 Rovo write actions')) {
+      throw new Error('Assistant page still falsely claims 0 Rovo write actions');
+    }
+    if (
+      !rovoBody.includes('create_escalation') ||
+      !rovoBody.includes('remedytrace-triage-skill') ||
+      !rovoBody.includes('Strictly Read-Only (4 GET tools)')
+    ) {
+      throw new Error(`Assistant page missing updated Rovo/Skill/MCP parity details: ${rovoBody}`);
+    }
+    const mcpSectionText = await page.getByTestId('rovo-mcp-section').innerText();
+    if (!mcpSectionText.includes('Excluded from MCP:') || !mcpSectionText.includes('create_escalation')) {
+      throw new Error(`MCP section did not explicitly show create_escalation excluded from MCP: ${mcpSectionText}`);
+    }
+    const assistantShot = path.join(SCREENSHOT_DIR, 'assistant-desktop.png');
+    await page.screenshot({ path: assistantShot, fullPage: true });
+    results.screenshots.push(assistantShot);
 
     // F2) Connected Context populated + interactive inspector + pagination + states
     await page.goto(`${baseUrl}?liveState=sample&twgPreview=available&route=/connected-context`, {
@@ -522,6 +542,17 @@ async function run() {
     await mobilePage.getByTestId('connected-context-graph').waitFor();
     results.overflowChecks.push({
       viewport: '390x844 (connected-context)',
+      overflow: await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+
+    await mobilePage.goto(`${baseUrl}?liveState=sample&route=/rovo`, {
+      waitUntil: 'networkidle',
+    });
+    await mobilePage.getByTestId('rovo-mcp-section').waitFor();
+    results.overflowChecks.push({
+      viewport: '390x844 (assistant)',
       overflow: await mobilePage.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
       ),

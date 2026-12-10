@@ -4,7 +4,7 @@ import {
 } from '@core/demo-workspace';
 import { runIncidentIntelligenceEvaluation } from '@core/incident-intelligence';
 import {
-  ROVO_READ_ONLY_CAPABILITIES,
+  ROVO_AGENT_CAPABILITIES,
   type WorkspaceMode,
   type WorkspaceResponse,
   type WorkspaceSnapshot,
@@ -152,7 +152,7 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
     emptyStateReason:
       'No live Jira session is attached in standalone browser preview. Switch to Demo Mode to explore the deterministic 25-incident corpus, or open RemedyTrace inside Jira.',
     errorNotice: null,
-    rovoCapabilities: ROVO_READ_ONLY_CAPABILITIES,
+    rovoCapabilities: ROVO_AGENT_CAPABILITIES,
     evaluation: runIncidentIntelligenceEvaluation(),
   };
 }

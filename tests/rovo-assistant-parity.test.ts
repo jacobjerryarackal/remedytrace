@@ -1,0 +1,72 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { ROVO_AGENT_CAPABILITIES } from '../src/core/workspace-types';
+
+describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
+  const manifestPath = path.resolve(__dirname, '../manifest.yml');
+  const manifestText = fs.readFileSync(manifestPath, 'utf8');
+  const pagePath = path.resolve(__dirname, '../web/src/pages/RovoAssistantPage.tsx');
+  const pageText = fs.readFileSync(pagePath, 'utf8');
+
+  test('ROVO_AGENT_CAPABILITIES represents all 6 agent actions, create_escalation confirmation gate, skill, and 4-tool read-only MCP server', () => {
+    expect(ROVO_AGENT_CAPABILITIES.agentKey).toBe('remedytrace-assistant');
+    expect(ROVO_AGENT_CAPABILITIES.confirmationGatedWriteEnabled).toBe(true);
+    expect(ROVO_AGENT_CAPABILITIES.actions.map((a) => a.key)).toEqual([
+      'get_foundation_status',
+      'find_similar_incidents',
+      'get_linked_corrective_actions',
+      'summarize_remediation_evidence',
+      'draft_escalation',
+      'create_escalation',
+    ]);
+
+    const createEscalation = ROVO_AGENT_CAPABILITIES.actions.find(
+      (a) => a.key === 'create_escalation',
+    );
+    expect(createEscalation).toBeDefined();
+    expect(createEscalation!.actionVerb).toBe('CREATE');
+    expect(createEscalation!.readOnly).toBe(false);
+    expect(createEscalation!.confirmationRequired).toBe(true);
+    expect(createEscalation!.exposedViaMcp).toBe(false);
+
+    const mcpExposed = ROVO_AGENT_CAPABILITIES.actions
+      .filter((a) => a.exposedViaMcp)
+      .map((a) => a.key);
+    expect(mcpExposed).toEqual(ROVO_AGENT_CAPABILITIES.mcpServer.toolKeys);
+    expect(ROVO_AGENT_CAPABILITIES.mcpServer.toolKeys).toEqual([
+      'find_similar_incidents',
+      'get_linked_corrective_actions',
+      'summarize_remediation_evidence',
+      'draft_escalation',
+    ]);
+    expect(ROVO_AGENT_CAPABILITIES.mcpServer.readOnlyOnly).toBe(true);
+    expect(ROVO_AGENT_CAPABILITIES.mcpServer.excludedKeys).toContain('create_escalation');
+    expect(ROVO_AGENT_CAPABILITIES.mcpServer.excludedKeys).toContain('get_foundation_status');
+
+    expect(ROVO_AGENT_CAPABILITIES.skill.key).toBe('remedytrace-triage-skill');
+    expect(ROVO_AGENT_CAPABILITIES.skill.toolKeys).toEqual([
+      'find_similar_incidents',
+      'get_linked_corrective_actions',
+      'summarize_remediation_evidence',
+      'draft_escalation',
+      'create_escalation',
+    ]);
+
+    for (const action of ROVO_AGENT_CAPABILITIES.actions) {
+      expect(manifestText).toContain(`key: ${action.key}`);
+    }
+    expect(manifestText).toContain(`key: ${ROVO_AGENT_CAPABILITIES.skill.key}`);
+    expect(manifestText).toContain(`key: ${ROVO_AGENT_CAPABILITIES.mcpServer.key}`);
+  });
+
+  test('RovoAssistantPage never claims 0 Rovo write actions or that all Rovo capabilities are read-only', () => {
+    expect(pageText).not.toContain('0 Rovo write actions');
+    expect(pageText).not.toContain('Rovo actions: Read-only (GET)');
+    expect(pageText).toContain('rovo-skill-section');
+    expect(pageText).toContain('rovo-mcp-section');
+    expect(pageText).toContain('skill.toolKeys');
+    expect(pageText).toContain('mcpServer.toolKeys');
+    expect(pageText).toContain('Excluded from MCP');
+    expect(pageText).toContain('confirmed: true');
+  });
+});

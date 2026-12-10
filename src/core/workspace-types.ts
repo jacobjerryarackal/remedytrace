@@ -34,10 +34,32 @@ export interface WorkspaceRemediationRecord extends DiscoveredCorrectiveAction {
 export interface WorkspaceRovoActionSpec {
   key: string;
   name: string;
-  actionVerb: 'GET';
-  readOnly: true;
+  actionVerb: 'GET' | 'CREATE';
+  readOnly: boolean;
+  exposedViaMcp: boolean;
+  confirmationRequired: boolean;
   description: string;
   requiredInput: string | null;
+}
+
+export interface WorkspaceRovoSkillSpec {
+  key: string;
+  name: string;
+  status: 'Preview';
+  sourceDir: string;
+  description: string;
+  toolKeys: string[];
+}
+
+export interface WorkspaceRovoMcpSpec {
+  key: string;
+  name: string;
+  rovoTag: string;
+  endpointUrl: string;
+  readOnlyOnly: true;
+  note: string;
+  excludedKeys: string[];
+  toolKeys: string[];
 }
 
 export interface WorkspaceSnapshot {
@@ -65,9 +87,11 @@ export interface WorkspaceSnapshot {
   rovoCapabilities: {
     agentKey: string;
     agentName: string;
-    writeOperationsEnabled: false;
+    confirmationGatedWriteEnabled: true;
     note: string;
     actions: WorkspaceRovoActionSpec[];
+    skill: WorkspaceRovoSkillSpec;
+    mcpServer: WorkspaceRovoMcpSpec;
   };
   evaluation: EvaluationResult;
 }
@@ -77,17 +101,49 @@ export interface WorkspaceResponse {
   error?: string;
 }
 
-export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] = {
+export const ROVO_AGENT_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] = {
   agentKey: 'remedytrace-assistant',
   agentName: 'RemedyTrace Assistant',
-  writeOperationsEnabled: false,
-  note: 'Registered Rovo actions are strictly read-only (actionVerb: GET) and separate from confirmation-gated Jira sample-data operations.',
+  confirmationGatedWriteEnabled: true,
+  note: 'Five Rovo actions are strictly read-only (actionVerb: GET), while create_escalation uses actionVerb: CREATE on RemedyTrace Assistant only with duplicate prevention and explicit confirmed=true confirmation—separate from confirmation-gated Global Page/Issue Panel modals and sample-data operations.',
+  skill: {
+    key: 'remedytrace-triage-skill',
+    name: 'RemedyTrace Incident Triage & Escalation Skill',
+    status: 'Preview',
+    sourceDir: 'skills/remedytrace-triage-skill',
+    description:
+      'Guides RemedyTrace Assistant through deterministic similarity triage, corrective-action verification, evidence summarization, read-only drafting, and user-confirmed escalation creation.',
+    toolKeys: [
+      'find_similar_incidents',
+      'get_linked_corrective_actions',
+      'summarize_remediation_evidence',
+      'draft_escalation',
+      'create_escalation',
+    ],
+  },
+  mcpServer: {
+    key: 'remedytrace-mcp',
+    name: 'RemedyTrace MCP',
+    rovoTag: 'remtrace',
+    endpointUrl: 'https://mcp.atlassian.com/forge/687cc33d-db4b-4248-87f0-9b91191d3b62',
+    readOnlyOnly: true,
+    note: 'Exposes strictly 4 read-only (actionVerb: GET) tools via OAuth 2.1 after Site/Org Admin opt-in under Connected apps. Write actions and internal diagnostics remain excluded.',
+    excludedKeys: ['create_escalation', 'get_foundation_status'],
+    toolKeys: [
+      'find_similar_incidents',
+      'get_linked_corrective_actions',
+      'summarize_remediation_evidence',
+      'draft_escalation',
+    ],
+  },
   actions: [
     {
       key: 'get_foundation_status',
       name: 'Get foundation status',
       actionVerb: 'GET',
       readOnly: true,
+      exposedViaMcp: false,
+      confirmationRequired: false,
       description: 'Returns RemedyTrace runtime, module readiness, and UI configuration without calling Jira.',
       requiredInput: null,
     },
@@ -96,7 +152,9 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
       name: 'Find similar incidents',
       actionVerb: 'GET',
       readOnly: true,
-      description: 'Searches bounded Jira history for similar incidents and returns deterministic evidence and scores.',
+      exposedViaMcp: true,
+      confirmationRequired: false,
+      description: 'Searches bounded Jira history for similar incidents and returns deterministic evidence, thresholds, and existing escalations.',
       requiredInput: 'issueKey',
     },
     {
@@ -104,6 +162,8 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
       name: 'Get linked corrective actions',
       actionVerb: 'GET',
       readOnly: true,
+      exposedViaMcp: true,
+      confirmationRequired: false,
       description: 'Retrieves explicit Jira issue links and subtasks representing remediation follow-ups.',
       requiredInput: 'issueKey',
     },
@@ -112,6 +172,8 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
       name: 'Summarize remediation evidence',
       actionVerb: 'GET',
       readOnly: true,
+      exposedViaMcp: true,
+      confirmationRequired: false,
       description: 'Combines deterministic match evidence with verified Jira corrective-action status and limitations.',
       requiredInput: 'issueKey',
     },
@@ -120,8 +182,20 @@ export const ROVO_READ_ONLY_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] 
       name: 'Draft escalation note',
       actionVerb: 'GET',
       readOnly: true,
-      description: 'Prepares a suggested escalation title and body when unfinished linked actions exist, without writing anything to Jira.',
+      exposedViaMcp: true,
+      confirmationRequired: false,
+      description: 'Prepares a suggested escalation title and body when unfinished linked actions exist, or reports duplicate prevention without writing to Jira.',
       requiredInput: 'issueKey',
+    },
+    {
+      key: 'create_escalation',
+      name: 'Create escalation issue',
+      actionVerb: 'CREATE',
+      readOnly: false,
+      exposedViaMcp: false,
+      confirmationRequired: true,
+      description: 'Duplicate-safe Jira escalation issue creation on RemedyTrace Assistant only. Returns a non-writing preview when confirmed is false; writes only when confirmed=true.',
+      requiredInput: 'issueKey, confirmed',
     },
   ],
 };

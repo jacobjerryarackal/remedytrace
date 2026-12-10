@@ -18,7 +18,7 @@ import type {
   RawJiraIssue,
 } from './live-incident-service';
 import {
-  ROVO_READ_ONLY_CAPABILITIES,
+  ROVO_AGENT_CAPABILITIES,
   type WorkspaceIncidentRecord,
   type WorkspaceRemediationRecord,
   type WorkspaceSnapshot,
@@ -381,7 +381,7 @@ export function buildDemoWorkspaceSnapshot(
     remediationActions,
     emptyStateReason: null,
     errorNotice: null,
-    rovoCapabilities: ROVO_READ_ONLY_CAPABILITIES,
+    rovoCapabilities: ROVO_AGENT_CAPABILITIES,
     evaluation: runIncidentIntelligenceEvaluation(),
   };
 }
