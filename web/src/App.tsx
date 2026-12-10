@@ -23,6 +23,7 @@ import {
   triggerLoadSampleStep,
   triggerRemoveSampleStep,
 } from '@/lib/workspace-client';
+import { ConnectedContextPage } from '@/pages/ConnectedContextPage';
 import { EvaluationLabPage } from '@/pages/EvaluationLabPage';
 import { IncidentDetailPage } from '@/pages/IncidentDetailPage';
 import { IncidentsPage } from '@/pages/IncidentsPage';
@@ -407,6 +408,17 @@ export default function App() {
       <Route path="/incidents" element={<IncidentsPage snapshot={snapshot} />} />
       <Route path="/incidents/:issueKey" element={<IncidentDetailPage snapshot={snapshot} />} />
       <Route path="/remediation" element={<RemediationPage snapshot={snapshot} />} />
+      <Route
+        path="/connected-context"
+        element={
+          <ConnectedContextPage
+            mode={mode}
+            snapshot={snapshot}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={setSelectedProjectKey}
+          />
+        }
+      />
       <Route path="/debt" element={<Navigate to="/remediation" replace />} />
       <Route path="/rovo" element={<RovoAssistantPage snapshot={snapshot} />} />
       <Route path="/evaluation" element={<EvaluationLabPage snapshot={snapshot} />} />

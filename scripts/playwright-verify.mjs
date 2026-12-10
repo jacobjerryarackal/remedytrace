@@ -222,6 +222,127 @@ async function run() {
       throw new Error('Assistant page did not clarify Rovo separation from sample-data operations');
     }
 
+    // F2) Connected Context populated + interactive inspector + pagination + states
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=available&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByRole('heading', { name: 'Connected context', exact: true }).waitFor();
+    await page.getByTestId('connected-context-graph').waitFor();
+    await page.getByTestId('graph-node-FIXTURE-17').click();
+    const inspectorText = await page.getByTestId('connected-context-inspector').innerText();
+    if (!inspectorText.includes('FIXTURE-17') || !inspectorText.includes('Analyze') && !inspectorText.includes('Open incident analysis')) {
+      throw new Error(`Expected FIXTURE-17 details in Connected Context inspector, got: ${inspectorText}`);
+    }
+    const spaceTeamsText = await page.getByTestId('space-teams-panel').innerText();
+    if (!spaceTeamsText.includes('Direct space-team relationship unavailable')) {
+      throw new Error(`Expected explicit space-team unavailable message, got: ${spaceTeamsText}`);
+    }
+    const userTeamsText = await page.getByTestId('user-teams-panel').innerText();
+    if (!userTeamsText.includes('Team Pulse')) {
+      throw new Error(`Expected user team membership Team Pulse, got: ${userTeamsText}`);
+    }
+    await page.getByTestId('work-items-assigned-section').waitFor();
+    await page.getByTestId('work-items-reported-section').waitFor();
+    const assignedText = await page.getByTestId('work-items-assigned-section').innerText();
+    if (!assignedText.includes('DEMO-ACT-04')) {
+      throw new Error(`Expected assigned work item DEMO-ACT-04, got: ${assignedText}`);
+    }
+    const beforeFilterAll = await page.getByTestId('graph-filter-all').innerText();
+    const beforeFilterSpace = await page.getByTestId('graph-filter-SPACE_HAS_WORK_ITEM').innerText();
+    const beforeFilterReported = await page
+      .getByTestId('graph-filter-USER_REPORTED_WORK_ITEM')
+      .innerText();
+    if (!beforeFilterAll.includes('(30+)') || !beforeFilterSpace.includes('(5+)') || !beforeFilterReported.includes('(3+)')) {
+      throw new Error(
+        `Expected initial Relationship Explorer filter counts with + indicators, got: ${beforeFilterAll} / ${beforeFilterSpace} / ${beforeFilterReported}`,
+      );
+    }
+    await page.getByTestId('paginate-atlassianUserReportedJiraWorkItems').click();
+    await page.getByTestId('work-items-reported-section').getByText('MOBL-279').waitFor();
+    const afterReportedFilter = await page
+      .getByTestId('graph-filter-USER_REPORTED_WORK_ITEM')
+      .innerText();
+    if (!afterReportedFilter.includes('(4)') || afterReportedFilter.includes('+')) {
+      throw new Error(`Expected User -> Reported count to update to (4), got: ${afterReportedFilter}`);
+    }
+    await page.getByTestId('paginate-jiraSpaceWorkItems').click();
+    await page.getByTestId('work-items-space-section').getByText('MOBL-281').waitFor();
+    const afterSpaceFilter = await page.getByTestId('graph-filter-SPACE_HAS_WORK_ITEM').innerText();
+    const afterAllFilter = await page.getByTestId('graph-filter-all').innerText();
+    if (!afterSpaceFilter.includes('(6)') || afterSpaceFilter.includes('+') || !afterAllFilter.includes('(32)') || afterAllFilter.includes('+')) {
+      throw new Error(`Expected Relationship Explorer counts to match tables (6 / 32), got: ${afterSpaceFilter} / ${afterAllFilter}`);
+    }
+    await page.getByTestId('toggle-graph-teams').click();
+    await page.getByTestId('graph-team-node-Team Nimbus').waitFor();
+    await page.getByTestId('toggle-graph-teams').click();
+    await page.getByTestId('graph-filter-USER_ASSIGNED_WORK_ITEM').click();
+    await page.getByTestId('connected-context-graph').getByText('No Atlassian teams connected under the active relationship filter.').waitFor();
+    await page.getByTestId('graph-filter-all').click();
+    const remainingSpacePaginateCount = await page.getByTestId('paginate-jiraSpaceWorkItems').count();
+    if (remainingSpacePaginateCount !== 0) {
+      throw new Error('Completed page must not display Load next 25 button');
+    }
+    results.overflowChecks.push({
+      viewport: '1440x900 (connected-context)',
+      overflow: await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
+    });
+    const ccDesktopShot = path.join(SCREENSHOT_DIR, 'connected-context-desktop.png');
+    await page.screenshot({ path: ccDesktopShot, fullPage: true });
+    results.screenshots.push(ccDesktopShot);
+
+    // F3) Connected Context recoverable pagination failure preserves page-1 rows and supports retry
+    await page.goto(
+      `${baseUrl}?liveState=sample&twgPreview=available&twgPreviewPageError=permission&route=/connected-context`,
+      { waitUntil: 'networkidle' },
+    );
+    await page.getByTestId('paginate-jiraSpaceWorkItems').click();
+    await page.getByTestId('pagination-error-jiraSpaceWorkItems').waitFor();
+    const spaceSectionAfterErr = await page.getByTestId('work-items-space-section').innerText();
+    if (!spaceSectionAfterErr.includes('FIXTURE-17')) {
+      throw new Error('Page-1 row FIXTURE-17 disappeared after page-2 permission error');
+    }
+    const ccPaginateErrShot = path.join(SCREENSHOT_DIR, 'connected-context-pagination-error.png');
+    await page.screenshot({ path: ccPaginateErrShot, fullPage: true });
+    results.screenshots.push(ccPaginateErrShot);
+    await page.getByTestId('retry-paginate-jiraSpaceWorkItems').click();
+    await page.getByTestId('work-items-space-section').getByText('MOBL-281').waitFor();
+    if ((await page.getByTestId('pagination-error-jiraSpaceWorkItems').count()) !== 0) {
+      throw new Error('Pagination error banner should clear after retry succeeds');
+    }
+    if ((await page.getByTestId('paginate-jiraSpaceWorkItems').count()) !== 0) {
+      throw new Error('Completed retry page should hide pagination button');
+    }
+    results.assertions.push(
+      'Connected Context pagination error preserves page-1 rows, renders inline retry alert, and clears on retry',
+    );
+
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=partial&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('connected-context-partial-banner').waitFor();
+    const ccPartialShot = path.join(SCREENSHOT_DIR, 'connected-context-partial.png');
+    await page.screenshot({ path: ccPartialShot, fullPage: true });
+    results.screenshots.push(ccPartialShot);
+
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=empty&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('connected-context-empty').waitFor();
+    const ccEmptyShot = path.join(SCREENSHOT_DIR, 'connected-context-empty.png');
+    await page.screenshot({ path: ccEmptyShot, fullPage: true });
+    results.screenshots.push(ccEmptyShot);
+
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=error&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('connected-context-permission-error').waitFor();
+    const ccErrorShot = path.join(SCREENSHOT_DIR, 'connected-context-error.png');
+    await page.screenshot({ path: ccErrorShot, fullPage: true });
+    results.screenshots.push(ccErrorShot);
+    results.assertions.push(
+      'Connected Context verified: graph inspector, user vs space teams, assigned vs reported, pagination, partial/empty/error states',
+    );
+
     // G) Dark Mode check (?mode=demo&theme=dark)
     await page.goto(`${baseUrl}?mode=demo&theme=dark`, { waitUntil: 'networkidle' });
     await page.getByTestId('signature-match-panel').waitFor();
@@ -266,6 +387,20 @@ async function run() {
     const remTabletShot = path.join(SCREENSHOT_DIR, 'remediation-tablet.png');
     await tabletPage.screenshot({ path: remTabletShot, fullPage: true });
     results.screenshots.push(remTabletShot);
+
+    await tabletPage.goto(`${baseUrl}?liveState=sample&twgPreview=available&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await tabletPage.getByTestId('connected-context-graph').waitFor();
+    results.overflowChecks.push({
+      viewport: '768x1024 (connected-context)',
+      overflow: await tabletPage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
+    const ccTabletShot = path.join(SCREENSHOT_DIR, 'connected-context-tablet.png');
+    await tabletPage.screenshot({ path: ccTabletShot, fullPage: true });
+    results.screenshots.push(ccTabletShot);
     await tabletCtx.close();
 
     // 3. Mobile (390x844) checks + screenshots
@@ -296,6 +431,17 @@ async function run() {
     const remMobileShot = path.join(SCREENSHOT_DIR, 'remediation-mobile.png');
     await mobilePage.screenshot({ path: remMobileShot, fullPage: true });
     results.screenshots.push(remMobileShot);
+
+    await mobilePage.goto(`${baseUrl}?liveState=sample&twgPreview=available&route=/connected-context`, {
+      waitUntil: 'networkidle',
+    });
+    await mobilePage.getByTestId('connected-context-graph').waitFor();
+    results.overflowChecks.push({
+      viewport: '390x844 (connected-context)',
+      overflow: await mobilePage.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      ),
+    });
     await mobileCtx.close();
 
     if (results.consoleErrors.length > 0) {

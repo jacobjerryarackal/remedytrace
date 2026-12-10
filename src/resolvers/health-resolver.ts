@@ -35,6 +35,19 @@ import {
   executeCreateEscalationIssue,
   prepareEscalationIssueDraft,
 } from '../core/escalation-issue';
+import {
+  buildConnectedContextResult,
+  buildTeamworkGraphQueryDiagnostic,
+  extractCloudIdFromContext,
+  fetchConnectedContextPage,
+  probeTeamworkGraphQueries,
+  sanitizeTeamworkGraphDiagnosticMessage,
+  type ConnectedContextPageResult,
+  type ConnectedContextResult,
+  type TeamworkGraphPaginatedQueryKey,
+  type TeamworkGraphProbeResult,
+} from '../core/teamwork-graph';
+import { createAsUserTeamworkGraphGateway } from '../jira/teamwork-graph-client';
 import type { WorkspaceMode, WorkspaceResponse } from '../core/workspace-types';
 import {
   executeDraftEscalation,
@@ -241,6 +254,35 @@ resolver.define<Record<string, never>, JiraDiscoveryResponse>(
   },
 );
 
+async function runIssueTeamworkGraphProbe(options: {
+  issueKey: string;
+  dataSource: ReturnType<typeof createAsUserJiraDataSource>;
+  context: unknown;
+}): Promise<TeamworkGraphProbeResult> {
+  const rawCurrent = await options.dataSource.getIssue(options.issueKey);
+  const rawFields = (rawCurrent.fields ?? {}) as Record<string, unknown>;
+  const projectObj = rawFields.project as { id?: unknown } | undefined;
+  const assigneeObj = rawFields.assignee as { accountId?: unknown } | undefined;
+  const actorAccountId =
+    options.context &&
+    typeof (options.context as { accountId?: unknown }).accountId === 'string'
+      ? (options.context as { accountId: string }).accountId
+      : null;
+  const userAccountId =
+    typeof assigneeObj?.accountId === 'string' && assigneeObj.accountId.trim()
+      ? assigneeObj.accountId.trim()
+      : actorAccountId;
+
+  return probeTeamworkGraphQueries({
+    gateway: createAsUserTeamworkGraphGateway(),
+    cloudId: extractCloudIdFromContext(options.context),
+    issueId: typeof rawCurrent.id === 'string' ? rawCurrent.id : null,
+    issueKey: rawCurrent.key,
+    projectId: typeof projectObj?.id === 'string' ? projectObj.id : null,
+    userAccountId,
+  });
+}
+
 resolver.define<IssuePanelContextPayload, LiveIssueAnalysisResponse>(
   'analyzeIssueIncident',
   async ({ payload, context }): Promise<LiveIssueAnalysisResponse> => {
@@ -252,6 +294,58 @@ resolver.define<IssuePanelContextPayload, LiveIssueAnalysisResponse>(
 
       const dataSource = createAsUserJiraDataSource();
       const data = await analyzeLiveJiraIssue({ issueKey, dataSource });
+
+      if (extractCloudIdFromContext(context)) {
+        try {
+          const twgProbe = await runIssueTeamworkGraphProbe({
+            issueKey: data.assessment.issueKey,
+            dataSource,
+            context,
+          });
+          console.info('teamworkGraphProbe completed', {
+            issueKey: data.assessment.issueKey,
+            overallStatus: twgProbe.overallStatus,
+            echoStatus: twgProbe.echo.status,
+            jiraSpaceWorkItemsStatus: twgProbe.jiraSpaceWorkItems.status,
+            jiraSpaceWorkItemsCount: twgProbe.jiraSpaceWorkItems.itemCount,
+            jiraSpaceWorkItemKeys: twgProbe.jiraSpaceWorkItems.items
+              .map((i) => i.key)
+              .filter(Boolean)
+              .slice(0, 5),
+            atlassianTeamsBySpaceStatus: twgProbe.atlassianTeamsBySpace.status,
+            atlassianTeamsBySpaceCount: twgProbe.atlassianTeamsBySpace.itemCount,
+            atlassianTeamsBySpaceNames: twgProbe.atlassianTeamsBySpace.items
+              .map((t) => t.displayName)
+              .filter(Boolean)
+              .slice(0, 5),
+            atlassianUserInTeamsStatus: twgProbe.atlassianUserInTeams.status,
+            atlassianUserInTeamsCount: twgProbe.atlassianUserInTeams.itemCount,
+            atlassianUserInTeamsNames: twgProbe.atlassianUserInTeams.items
+              .map((t) => t.displayName)
+              .filter(Boolean)
+              .slice(0, 5),
+            atlassianUserAssignedWorkItemsStatus:
+              twgProbe.atlassianUserAssignedJiraWorkItems.status,
+            atlassianUserAssignedWorkItemsCount:
+              twgProbe.atlassianUserAssignedJiraWorkItems.itemCount,
+            atlassianUserReportedWorkItemsStatus:
+              twgProbe.atlassianUserReportedJiraWorkItems.status,
+            atlassianUserReportedWorkItemsCount:
+              twgProbe.atlassianUserReportedJiraWorkItems.itemCount,
+            atlassianUserReportedWorkItemKeys:
+              twgProbe.atlassianUserReportedJiraWorkItems.items
+                .map((i) => i.key)
+                .filter(Boolean)
+                .slice(0, 5),
+            limitations: twgProbe.limitations,
+          });
+        } catch (twgError) {
+          console.warn('teamworkGraphProbe failed safely without affecting Jira REST:', {
+            issueKey: data.assessment.issueKey,
+            error: twgError instanceof Error ? twgError.message : 'Unknown TWG probe error',
+          });
+        }
+      }
 
       console.info('analyzeIssueIncident completed', {
         extensionType: context?.extension?.type ?? 'unknown',
@@ -267,6 +361,180 @@ resolver.define<IssuePanelContextPayload, LiveIssueAnalysisResponse>(
       const message = formatJiraHttpError(error);
       console.error('analyzeIssueIncident failed:', message);
       return { error: message };
+    }
+  },
+);
+
+function extractAccountIdFromContext(context: unknown): string | null {
+  return context &&
+    typeof (context as { accountId?: unknown }).accountId === 'string' &&
+    (context as { accountId: string }).accountId.trim().length > 0
+    ? (context as { accountId: string }).accountId.trim()
+    : null;
+}
+
+function extractRequestIdFromContext(context: unknown): string | null {
+  if (!context || typeof context !== 'object') return null;
+  const rec = context as Record<string, unknown>;
+  for (const key of ['requestId', 'invocationId', 'traceId'] as const) {
+    const val = rec[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
+const VALID_CONNECTED_CONTEXT_PAGINATED_KEYS: ReadonlySet<TeamworkGraphPaginatedQueryKey> = new Set([
+  'jiraSpaceWorkItems',
+  'atlassianTeamsBySpace',
+  'atlassianUserInTeams',
+  'atlassianUserAssignedJiraWorkItems',
+  'atlassianUserReportedJiraWorkItems',
+]);
+
+resolver.define<
+  { projectKey?: string; first?: number },
+  { data?: ConnectedContextResult; error?: string }
+>('getConnectedContext', async ({ payload, context }) => {
+  const requestId = extractRequestIdFromContext(context);
+  try {
+    const requestedProjectKey =
+      typeof payload?.projectKey === 'string' && payload.projectKey.trim().length > 0
+        ? payload.projectKey.trim()
+        : undefined;
+    const first = typeof payload?.first === 'number' ? payload.first : undefined;
+    const cloudId = extractCloudIdFromContext(context);
+    const userAccountId = extractAccountIdFromContext(context);
+
+    const sampleGateway = createAsUserSampleDataGateway();
+    const projects = await sampleGateway.listProjects();
+    const availableSpaces = projects.map((p) => ({
+      id: p.id,
+      key: p.key,
+      name: p.name,
+      projectTypeKey: p.projectTypeKey ?? null,
+    }));
+
+    const data = await buildConnectedContextResult({
+      gateway: createAsUserTeamworkGraphGateway(),
+      cloudId,
+      userAccountId,
+      availableSpaces,
+      requestedProjectKey,
+      first,
+    });
+
+    const queryDiagnostics = [
+      data.probe.jiraSpaceWorkItems,
+      data.probe.atlassianTeamsBySpace,
+      data.probe.atlassianUserInTeams,
+      data.probe.atlassianUserAssignedJiraWorkItems,
+      data.probe.atlassianUserReportedJiraWorkItems,
+    ].map((entry) =>
+      buildTeamworkGraphQueryDiagnostic({
+        entry,
+        hasAfterCursor: false,
+        requestId,
+      }),
+    );
+
+    console.info('getConnectedContext completed', {
+      extensionType: context?.extension?.type ?? 'unknown',
+      requestId,
+      selectedSpaceKey: data.selectedSpace?.key ?? null,
+      overallStatus: data.probe.overallStatus,
+      jiraSpaceWorkItemsCount: data.probe.jiraSpaceWorkItems.itemCount,
+      atlassianTeamsBySpaceCount: data.probe.atlassianTeamsBySpace.itemCount,
+      atlassianUserInTeamsCount: data.probe.atlassianUserInTeams.itemCount,
+      atlassianUserAssignedWorkItemsCount:
+        data.probe.atlassianUserAssignedJiraWorkItems.itemCount,
+      atlassianUserReportedWorkItemsCount:
+        data.probe.atlassianUserReportedJiraWorkItems.itemCount,
+      queryDiagnostics,
+    });
+
+    return { data };
+  } catch (error) {
+    const message = formatJiraHttpError(error);
+    console.error('getConnectedContext failed:', {
+      requestId,
+      graphqlErrorMessage: sanitizeTeamworkGraphDiagnosticMessage(message),
+    });
+    return { error: message };
+  }
+});
+
+resolver.define<
+  {
+    queryKey?: TeamworkGraphPaginatedQueryKey;
+    projectId?: string | null;
+    after?: string | null;
+    first?: number;
+  },
+  { data?: ConnectedContextPageResult; error?: string }
+>('getConnectedContextPage', async ({ payload, context }) => {
+  const requestId = extractRequestIdFromContext(context);
+  const after =
+    typeof payload?.after === 'string' && payload.after.trim().length > 0
+      ? payload.after.trim()
+      : null;
+  const hasAfterCursor = Boolean(after);
+  try {
+    const queryKey = payload?.queryKey;
+    if (!queryKey || !VALID_CONNECTED_CONTEXT_PAGINATED_KEYS.has(queryKey)) {
+      return { error: `Invalid Connected Context paginated query key "${String(queryKey)}".` };
+    }
+    const projectId =
+      typeof payload?.projectId === 'string' && payload.projectId.trim().length > 0
+        ? payload.projectId.trim()
+        : null;
+    const first = typeof payload?.first === 'number' ? payload.first : undefined;
+
+    const data = await fetchConnectedContextPage({
+      gateway: createAsUserTeamworkGraphGateway(),
+      queryKey,
+      cloudId: extractCloudIdFromContext(context),
+      projectId,
+      userAccountId: extractAccountIdFromContext(context),
+      first,
+      after,
+    });
+
+    const diagnostic = buildTeamworkGraphQueryDiagnostic({
+      entry: data.entry,
+      hasAfterCursor,
+      requestId,
+    });
+
+    console.info('getConnectedContextPage completed', diagnostic);
+
+    return { data };
+  } catch (error) {
+    const message = formatJiraHttpError(error);
+    console.error('getConnectedContextPage failed:', {
+      queryKey: payload?.queryKey ?? null,
+      hasAfterCursor,
+      requestId,
+      graphqlErrorMessage: sanitizeTeamworkGraphDiagnosticMessage(message),
+    });
+    return { error: message };
+  }
+});
+
+resolver.define<IssuePanelContextPayload, { data?: TeamworkGraphProbeResult; error?: string }>(
+  'probeTeamworkGraph',
+  async ({ payload, context }) => {
+    try {
+      const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim() : '';
+      if (!issueKey) {
+        return { error: 'Jira issue key is required to probe Teamwork Graph.' };
+      }
+      const dataSource = createAsUserJiraDataSource();
+      const data = await runIssueTeamworkGraphProbe({ issueKey, dataSource, context });
+      return { data };
+    } catch (error) {
+      return { error: formatJiraHttpError(error) };
     }
   },
 );

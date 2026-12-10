@@ -15,6 +15,7 @@ const NAV_TABS: NavTab[] = [
   { to: '/', label: 'Overview' },
   { to: '/incidents', label: 'Incidents' },
   { to: '/remediation', label: 'Remediation' },
+  { to: '/connected-context', label: 'Connected Context' },
   { to: '/rovo', label: 'Assistant' },
   { to: '/evaluation', label: 'Evaluation' },
 ];

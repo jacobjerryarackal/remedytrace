@@ -23,6 +23,16 @@ import {
   executeGetLinkedCorrectiveActions,
   executeSummarizeRemediationEvidence,
 } from '@core/rovo-actions-core';
+import type {
+  ConnectedContextPageResult,
+  ConnectedContextResult,
+  TeamworkGraphPaginatedQueryKey,
+} from '@core/teamwork-graph';
+import {
+  buildStandalonePreviewConnectedContext,
+  buildStandalonePreviewConnectedContextPage,
+  type ConnectedContextPreviewVariant,
+} from '@/lib/connected-context-preview';
 import { invokeResolverSafe, isRunningInsideForgeIframe } from '@/lib/forge-bridge';
 
 function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
@@ -378,6 +388,77 @@ export async function triggerRemoveSampleData(
   }
   if (!response.data) {
     throw new Error('Resolver removeSampleData returned an empty response.');
+  }
+  return response.data;
+}
+
+export async function fetchConnectedContext(options: {
+  mode: WorkspaceMode;
+  projectKey?: string;
+}): Promise<ConnectedContextResult> {
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const previewParam = params?.get('twgPreview') as ConnectedContextPreviewVariant | null;
+    if (
+      previewParam === 'available' ||
+      previewParam === 'empty' ||
+      previewParam === 'partial' ||
+      previewParam === 'error'
+    ) {
+      return buildStandalonePreviewConnectedContext(previewParam, options.projectKey);
+    }
+    if (options.mode === 'demo') {
+      throw new Error(
+        'Teamwork Graph runs strictly via live Jira api.asUser() permissions. Switch to Live Jira inside Jira to inspect real graph relationships.',
+      );
+    }
+    return buildStandalonePreviewConnectedContext('available', options.projectKey);
+  }
+
+  if (options.mode !== 'live') {
+    throw new Error(
+      'Teamwork Graph runs strictly via live Jira api.asUser() permissions. Switch to Live Jira to inspect real graph relationships.',
+    );
+  }
+
+  const response = await invokeResolverSafe<
+    { projectKey?: string },
+    { data?: ConnectedContextResult; error?: string }
+  >('getConnectedContext', options.projectKey ? { projectKey: options.projectKey } : {});
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver getConnectedContext returned an empty response.');
+  }
+  return response.data;
+}
+
+export async function fetchConnectedContextPageClient(options: {
+  queryKey: TeamworkGraphPaginatedQueryKey;
+  projectId?: string | null;
+  after?: string | null;
+}): Promise<ConnectedContextPageResult> {
+  if (!isRunningInsideForgeIframe()) {
+    return buildStandalonePreviewConnectedContextPage(options.queryKey);
+  }
+
+  const response = await invokeResolverSafe<
+    { queryKey: TeamworkGraphPaginatedQueryKey; projectId?: string | null; after?: string | null },
+    { data?: ConnectedContextPageResult; error?: string }
+  >('getConnectedContextPage', {
+    queryKey: options.queryKey,
+    ...(options.projectId ? { projectId: options.projectId } : {}),
+    ...(options.after ? { after: options.after } : {}),
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error(`Resolver getConnectedContextPage (${options.queryKey}) returned an empty response.`);
   }
   return response.data;
 }

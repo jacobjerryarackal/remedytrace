@@ -12,14 +12,19 @@ declare module 'lucide-react' {
 
   export const Activity: LucideIcon;
   export const AlertCircle: LucideIcon;
+  export const AlertTriangle: LucideIcon;
   export const ArrowLeft: LucideIcon;
   export const ArrowRight: LucideIcon;
   export const ArrowUpRight: LucideIcon;
   export const Bot: LucideIcon;
   export const CheckCircle2: LucideIcon;
   export const CheckSquare: LucideIcon;
+  export const ChevronRight: LucideIcon;
   export const Clock: LucideIcon;
+  export const Database: LucideIcon;
   export const FlaskConical: LucideIcon;
+  export const FolderKanban: LucideIcon;
+  export const GitBranch: LucideIcon;
   export const Layers: LucideIcon;
   export const LayoutDashboard: LucideIcon;
   export const Lock: LucideIcon;
@@ -29,5 +34,7 @@ declare module 'lucide-react' {
   export const RotateCcw: LucideIcon;
   export const Search: LucideIcon;
   export const ShieldAlert: LucideIcon;
+  export const User: LucideIcon;
+  export const Users: LucideIcon;
   export const X: LucideIcon;
 }
