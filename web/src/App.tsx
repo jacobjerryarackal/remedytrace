@@ -406,7 +406,17 @@ export default function App() {
         }
       />
       <Route path="/incidents" element={<IncidentsPage snapshot={snapshot} />} />
-      <Route path="/incidents/:issueKey" element={<IncidentDetailPage snapshot={snapshot} />} />
+      <Route
+        path="/incidents/:issueKey"
+        element={
+          <IncidentDetailPage
+            snapshot={snapshot}
+            mode={mode}
+            selectedProjectKey={selectedProjectKey}
+            onRefreshWorkspace={handleRefresh}
+          />
+        }
+      />
       <Route path="/remediation" element={<RemediationPage snapshot={snapshot} />} />
       <Route
         path="/connected-context"

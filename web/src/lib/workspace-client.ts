@@ -23,11 +23,23 @@ import {
   executeGetLinkedCorrectiveActions,
   executeSummarizeRemediationEvidence,
 } from '@core/rovo-actions-core';
+import type { AddCorrectiveActionCommentOutcome } from '@core/corrective-action-comment';
+import type {
+  CreateEscalationIssueOutcome,
+  EscalationIssueDraftPreview,
+} from '@core/escalation-issue';
+import type { DiscoveredEscalationIssue } from '@core/escalation-signature';
+import { isDemoModeWriteBlocked } from '@core/incident-remediation-view';
 import type {
   ConnectedContextPageResult,
   ConnectedContextResult,
   TeamworkGraphPaginatedQueryKey,
 } from '@core/teamwork-graph';
+import type {
+  AddCorrectiveActionCommentResponse,
+  CreateEscalationIssueResponse,
+  PrepareEscalationIssueResponse,
+} from '@core/types';
 import {
   buildStandalonePreviewConnectedContext,
   buildStandalonePreviewConnectedContextPage,
@@ -66,6 +78,8 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
           : null;
       return {
         ...inc,
+        isSyntheticDemo: false,
+        projectKey: inc.projectKey ?? 'MOBL',
         simulatedOccurredAt: inc.created,
         analysis: {
           ...inc.analysis,
@@ -77,6 +91,8 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
             : {}),
           assessment: {
             ...inc.analysis.assessment,
+            projectKey: inc.analysis.assessment.projectKey ?? 'MOBL',
+            isSampleDemoIssue: true,
             simulatedOccurredAt: inc.created,
           },
           matches: inc.analysis.matches.map((m) => ({
@@ -459,6 +475,205 @@ export async function fetchConnectedContextPageClient(options: {
   }
   if (!response.data) {
     throw new Error(`Resolver getConnectedContextPage (${options.queryKey}) returned an empty response.`);
+  }
+  return response.data;
+}
+
+const DEMO_WRITE_BLOCKED_ERROR =
+  'Demo Mode is strictly read-only. Switch to Live Jira inside Jira to perform Jira write actions.';
+
+export async function triggerAddCorrectiveActionComment(options: {
+  mode: WorkspaceMode;
+  isSyntheticDemo: boolean;
+  incidentIssueKey: string;
+  targetActionIssueKey: string;
+}): Promise<AddCorrectiveActionCommentOutcome> {
+  if (isDemoModeWriteBlocked(options.mode, options.isSyntheticDemo)) {
+    throw new Error(DEMO_WRITE_BLOCKED_ERROR);
+  }
+
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('writeError') === '403') {
+      throw new Error(
+        'Jira permission denied (HTTP 403): Add Comments permission is required on this project.',
+      );
+    }
+    if (params?.get('writePreview') === '1') {
+      return {
+        ok: true,
+        posted: true,
+        duplicatePrevented: false,
+        commentId: 'preview-comment-1',
+        incidentIssueKey: options.incidentIssueKey,
+        targetActionIssueKey: options.targetActionIssueKey,
+        matchedHistoricalIncidentKey: 'FIXTURE-05',
+        commentText: `[RemedyTrace] Possible recurring incident detected: ${options.incidentIssueKey}`,
+        message: `Posted confirmation-gated reminder comment to ${options.targetActionIssueKey}.`,
+      };
+    }
+    throw new Error(
+      'Live Jira comment writes require an authenticated Jira session inside Atlassian Jira.',
+    );
+  }
+
+  const response = await invokeResolverSafe<
+    { incidentIssueKey: string; targetActionIssueKey: string },
+    AddCorrectiveActionCommentResponse
+  >('addCorrectiveActionComment', {
+    incidentIssueKey: options.incidentIssueKey,
+    targetActionIssueKey: options.targetActionIssueKey,
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver addCorrectiveActionComment returned an empty response.');
+  }
+  return response.data;
+}
+
+export async function triggerPrepareEscalationIssueDraft(options: {
+  mode: WorkspaceMode;
+  isSyntheticDemo: boolean;
+  incidentIssueKey: string;
+  requestedProjectKey?: string | null;
+}): Promise<{
+  draft?: EscalationIssueDraftPreview;
+  existingEscalation?: DiscoveredEscalationIssue | null;
+}> {
+  if (isDemoModeWriteBlocked(options.mode, options.isSyntheticDemo)) {
+    throw new Error(DEMO_WRITE_BLOCKED_ERROR);
+  }
+
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('writeError') === '403') {
+      throw new Error(
+        'Jira permission denied (HTTP 403): Create Issues permission is required on this project.',
+      );
+    }
+    if (params?.get('escalationDuplicate') === '1') {
+      return {
+        existingEscalation: {
+          issueKey: 'MOBL-314',
+          issueUrl: '#preview-jira-MOBL-314',
+          summary: '[RemedyTrace] Escalation: unfinished corrective action DEMO-ACT-04',
+          status: 'To Do',
+          issueType: 'Task',
+          projectKey: options.requestedProjectKey ?? 'MOBL',
+          earlierIncidentKey: 'FIXTURE-05',
+          signature: `[RemedyTrace-Escalation: ${options.incidentIssueKey} -> FIXTURE-05]`,
+          isSampleDemoIssue: true,
+          discoveryBasis: 'issue-link',
+          linkedIncidentKeys: [options.incidentIssueKey, 'FIXTURE-05'],
+          linkedCorrectiveActionKeys: ['DEMO-ACT-04'],
+        },
+      };
+    }
+    if (params?.get('writePreview') === '1') {
+      const projectKey = options.requestedProjectKey?.trim() || 'MOBL';
+      const signature = `[RemedyTrace-Escalation: ${options.incidentIssueKey} -> FIXTURE-05]`;
+      return {
+        draft: {
+          operationLabel: 'Create Jira escalation issue (confirm first)',
+          incidentIssueKey: options.incidentIssueKey,
+          earlierIncidentKey: 'FIXTURE-05',
+          unfinishedActionKeys: ['DEMO-ACT-04'],
+          projectKey,
+          issueTypeId: '10002',
+          issueTypeName: 'Task',
+          summary: `[RemedyTrace] Escalation for recurring incident ${options.incidentIssueKey} (payments-gateway)`,
+          description: [
+            signature,
+            `Current incident: ${options.incidentIssueKey}`,
+            'Earlier matched incident: FIXTURE-05 (Strong match, 0.6596)',
+            'Unfinished corrective action: DEMO-ACT-04 (Open, Elena Alvarez)',
+          ].join('\n'),
+          labels: ['remedytrace-escalation', 'remedytrace-simulated-sample'],
+          signature,
+          linkTypeName: 'Relates',
+          intendedLinks: [
+            { targetKey: options.incidentIssueKey, roleLabel: 'Current incident' },
+            { targetKey: 'FIXTURE-05', roleLabel: 'Earlier matched incident' },
+            { targetKey: 'DEMO-ACT-04', roleLabel: 'Unfinished corrective action' },
+          ],
+          isSampleDemoIssue: true,
+        },
+      };
+    }
+    throw new Error(
+      'Live Jira escalation drafts require an authenticated Jira session inside Atlassian Jira.',
+    );
+  }
+
+  const response = await invokeResolverSafe<
+    { incidentIssueKey: string; requestedProjectKey?: string },
+    PrepareEscalationIssueResponse
+  >('prepareEscalationIssueDraft', {
+    incidentIssueKey: options.incidentIssueKey,
+    ...(options.requestedProjectKey ? { requestedProjectKey: options.requestedProjectKey } : {}),
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  return {
+    draft: response.data,
+    existingEscalation: response.existingEscalation ?? null,
+  };
+}
+
+export async function triggerCreateEscalationIssue(options: {
+  mode: WorkspaceMode;
+  isSyntheticDemo: boolean;
+  incidentIssueKey: string;
+  requestedProjectKey?: string | null;
+}): Promise<CreateEscalationIssueOutcome> {
+  if (isDemoModeWriteBlocked(options.mode, options.isSyntheticDemo)) {
+    throw new Error(DEMO_WRITE_BLOCKED_ERROR);
+  }
+
+  if (!isRunningInsideForgeIframe()) {
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('writePreview') === '1') {
+      return {
+        ok: true,
+        created: true,
+        duplicatePrevented: false,
+        issueKey: 'MOBL-999',
+        issueUrl: '#preview-jira-MOBL-999',
+        projectKey: options.requestedProjectKey?.trim() || 'MOBL',
+        issueTypeName: 'Task',
+        summary: `[RemedyTrace] Escalation for recurring incident ${options.incidentIssueKey}`,
+        linkedKeys: [options.incidentIssueKey, 'FIXTURE-05', 'DEMO-ACT-04'],
+        linkFailures: [],
+        isSampleDemoIssue: true,
+        message: 'Created escalation issue MOBL-999 and linked 3 related issues.',
+      };
+    }
+    throw new Error(
+      'Live Jira escalation creation requires an authenticated Jira session inside Atlassian Jira.',
+    );
+  }
+
+  const response = await invokeResolverSafe<
+    { incidentIssueKey: string; requestedProjectKey?: string },
+    CreateEscalationIssueResponse
+  >('createEscalationIssue', {
+    incidentIssueKey: options.incidentIssueKey,
+    ...(options.requestedProjectKey ? { requestedProjectKey: options.requestedProjectKey } : {}),
+  });
+
+  if (response.error) {
+    throw new Error(response.error);
+  }
+  if (!response.data) {
+    throw new Error('Resolver createEscalationIssue returned an empty response.');
   }
   return response.data;
 }

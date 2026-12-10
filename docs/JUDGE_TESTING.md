@@ -23,7 +23,8 @@ Once a verified installation link is opened in your browser:
 2. Open the installation URL and select your destination **Jira Cloud site** from the dropdown.
 3. Review the requested OAuth scopes:
    - `read:jira-work` — search recent incidents, read issue descriptions/metadata, and inspect linked corrective actions using the current user's Jira permissions.
-   - `write:jira-work` — only used when you explicitly trigger and confirm **Load sample incidents** or **Remove sample data** (`remedytrace-demo` issues only).
+   - `write:jira-work` — only used when you explicitly trigger and confirm Jira UI actions (**Notify owner** comment on an unfinished corrective action, **Create escalation issue**, or **Load sample incidents** / **Remove sample data**).
+   - **Connected Context branch (`feat/teamwork-graph` / Development `5.4.0+` only):** additionally declares 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`), which require **Organization Administrator** approval at installation time (`main` Production `v2.5.0` omits `read:graph:*` scopes).
 4. Click **Get app** / **Accept** to complete installation on your Jira Cloud site.
 
 ## 4. First-Time Setup
@@ -171,10 +172,10 @@ If Ask Rovo is available on your Jira site:
 ## 13. What Works Without Rovo
 
 All core RemedyTrace capabilities run **100% deterministically without Rovo or any external LLM**:
-- Full `jira:globalPage` workspace (**Overview**, **Incidents**, side-by-side comparison, **Remediation**, **Assistant** manifest, **Evaluation**)
-- Native `jira:issuePanel` on every Jira issue
+- Full `jira:globalPage` workspace (**Overview**, **Incidents**, side-by-side comparison with confirm-first **Notify owner** and **Create escalation issue** actions, **Remediation**, **Assistant** manifest, **Evaluation**, plus **Connected Context** on `feat/teamwork-graph` linking bi-directionally via `?space=<KEY>`)
+- Native `jira:issuePanel` on every Jira issue (with persistent escalation discovery and confirm-first actions)
 - Weighted deterministic matching engine & corrective-action linking
-- Isolated **Demo Mode** and confirmation-gated Jira **Sample Data** loader/remover
+- Isolated read-only **Demo Mode** and confirmation-gated Jira **Sample Data** loader/remover
 
 ## 14. Removing Sample Data Safely
 
@@ -186,7 +187,7 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 ## 15. Permissions & Data Handling
 
 - All Jira reads and writes run via `api.asUser()` using the active user's Jira permissions (`read:jira-work` and `write:jira-work`).
-- **Read-only Rovo separation & confirm-first comments:** All Rovo actions only read Jira via `api.asUser()`. Adding a corrective-action comment from the Jira Issue Panel requires explicit modal confirmation and re-validates on the server that the target is an unfinished corrective action linked to the displayed incident before posting. Loading or removing `remedytrace-demo` sample records requires explicit user confirmation dialogs, and deletion verifies the `remedytrace-demo` label on every candidate before deleting.
+- **Read-only Rovo separation & confirm-first writes:** All Rovo actions only read Jira via `api.asUser()`. Demo Mode blocks all Jira writes client-side and in UI controls. Adding a corrective-action comment or creating an escalation issue from either the **Jira Issue Panel** or the **Global Page Incident Detail** view requires explicit modal confirmation showing exact target keys, summary/body preview, and sample warnings before executing via `api.asUser()` with duplicate-prevention checks. Loading or removing `remedytrace-demo` sample records likewise requires explicit confirmation dialogs.
 - **No external API egress:** `manifest.yml` declares zero external network permissions (`permissions.external` is absent); Jira incident data never leaves Atlassian Forge / Jira Cloud.
 - **No separate database copy:** RemedyTrace reads live Jira issues directly without replicating Jira data into Forge Storage/KVS or external databases.
 

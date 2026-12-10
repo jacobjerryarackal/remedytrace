@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -15,6 +15,7 @@ import {
   mergeConnectedContextPage,
   type ConnectedContextWorkItemView,
 } from '@core/connected-context-view';
+import { resolveConnectedContextSpaceParam } from '@core/incident-remediation-view';
 import type {
   ConnectedContextResult,
   TeamworkGraphPaginatedQueryKey,
@@ -255,6 +256,31 @@ export function ConnectedContextPage({
   selectedProjectKey?: string;
   onSelectProject?: (key: string) => void;
 }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSpaceParam = searchParams.get('space');
+  const activeSpaceKey = resolveConnectedContextSpaceParam({
+    urlSpaceParam,
+    selectedProjectKey,
+  });
+
+  useEffect(() => {
+    const cleanUrlSpace = urlSpaceParam?.trim() ?? '';
+    if (cleanUrlSpace && cleanUrlSpace !== selectedProjectKey) {
+      onSelectProject(cleanUrlSpace);
+    }
+  }, [urlSpaceParam, selectedProjectKey, onSelectProject]);
+
+  const handleSpaceChange = (nextSpaceKey: string) => {
+    onSelectProject(nextSpaceKey);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextSpaceKey.trim()) {
+      nextParams.set('space', nextSpaceKey.trim());
+    } else {
+      nextParams.delete('space');
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const [contextData, setContextData] = useState<ConnectedContextResult | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -272,7 +298,7 @@ export function ConnectedContextPage({
     try {
       const result = await fetchConnectedContext({
         mode,
-        projectKey: selectedProjectKey || undefined,
+        projectKey: activeSpaceKey || undefined,
       });
       setContextData(result);
     } catch (err) {
@@ -283,7 +309,7 @@ export function ConnectedContextPage({
     } finally {
       setLoading(false);
     }
-  }, [mode, selectedProjectKey]);
+  }, [mode, activeSpaceKey]);
 
   useEffect(() => {
     void loadGraph();
@@ -360,8 +386,9 @@ export function ConnectedContextPage({
               <span>Jira space</span>
               <select
                 aria-label="Select Jira space"
-                value={contextData.selectedSpace?.key ?? selectedProjectKey}
-                onChange={(e) => onSelectProject(e.target.value)}
+                data-testid="connected-context-space-select"
+                value={contextData.selectedSpace?.key ?? activeSpaceKey}
+                onChange={(e) => handleSpaceChange(e.target.value)}
                 className="h-8 rounded-md border border-borderStrong bg-surface px-2.5 text-xs font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {contextData.availableSpaces.map((space) => (

@@ -184,7 +184,91 @@ async function run() {
     if (correctiveTableText.includes('MOBL-314')) {
       throw new Error('Escalation MOBL-314 leaked into corrective actions table');
     }
+    if ((await page.getByTestId('create-escalation-button').count()) !== 0) {
+      throw new Error('Create escalation button must not render when MOBL-314 already exists');
+    }
     results.assertions.push('Existing RemedyTrace escalations panel separates MOBL-314 from corrective actions');
+
+    // D3) Demo Mode blocks all Jira writes strictly
+    await page.goto(`${baseUrl}?mode=demo&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('demo-read-only-write-notice').waitFor();
+    if (!(await page.getByTestId('notify-action-DEMO-ACT-04').isDisabled())) {
+      throw new Error('Notify owner button must be disabled in Demo Mode');
+    }
+    if (!(await page.getByTestId('create-escalation-button').isDisabled())) {
+      throw new Error('Create escalation button must be disabled in Demo Mode');
+    }
+
+    // D4) Live mode confirm-first comment & escalation modals (cancel safety + confirm + duplicate check + ?space nav)
+    await page.goto(`${baseUrl}?liveState=sample&writePreview=1&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('notify-action-DEMO-ACT-04').click();
+    await page.getByTestId('comment-confirmation-dialog').waitFor();
+    const commentPreviewText = await page.getByTestId('comment-preview-body').innerText();
+    if (!commentPreviewText.includes('[RemedyTrace] Possible recurring incident detected: FIXTURE-17')) {
+      throw new Error(`Unexpected comment preview: ${commentPreviewText}`);
+    }
+    await page.getByTestId('comment-confirmation-dialog').getByRole('button', { name: 'Cancel' }).click();
+    if ((await page.getByTestId('comment-confirmation-dialog').count()) !== 0) {
+      throw new Error('Comment confirmation modal should close on Cancel');
+    }
+
+    await page.getByTestId('notify-action-DEMO-ACT-04').click();
+    await page.getByTestId('confirm-add-comment-button').click();
+    await page.getByTestId('comment-action-notice').waitFor();
+    if (!(await page.getByTestId('notify-action-DEMO-ACT-04').isDisabled())) {
+      throw new Error('Notify owner button should be disabled after comment is posted');
+    }
+
+    await page.getByTestId('create-escalation-button').click();
+    await page.getByTestId('escalation-confirmation-dialog').waitFor();
+    const escDescText = await page.getByTestId('escalation-preview-description').innerText();
+    if (!escDescText.includes('[RemedyTrace-Escalation: FIXTURE-17 -> FIXTURE-05]')) {
+      throw new Error(`Missing escalation signature in confirmation modal: ${escDescText}`);
+    }
+    const escModalShot = path.join(SCREENSHOT_DIR, 'incident-detail-escalation-modal.png');
+    await page.screenshot({ path: escModalShot, fullPage: true });
+    results.screenshots.push(escModalShot);
+
+    await page.getByTestId('escalation-confirmation-dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByTestId('create-escalation-button').click();
+    await page.getByTestId('confirm-create-escalation-button').click();
+    await page.getByTestId('escalation-action-notice').waitFor();
+    const escCreatedPanel = await page.getByTestId('existing-escalations-panel').innerText();
+    if (!escCreatedPanel.includes('MOBL-999')) {
+      throw new Error(`Expected created escalation MOBL-999 in panel, got: ${escCreatedPanel}`);
+    }
+    if ((await page.getByTestId('create-escalation-button').count()) !== 0) {
+      throw new Error('Create escalation button should disappear after escalation is created');
+    }
+
+    // D5) Duplicate escalation discovery during prepare preflight prevents second modal
+    await page.goto(
+      `${baseUrl}?liveState=sample&escalationDuplicate=1&route=/incidents/FIXTURE-17`,
+      { waitUntil: 'networkidle' },
+    );
+    await page.getByTestId('create-escalation-button').click();
+    await page.getByTestId('escalation-action-notice').waitFor();
+    if ((await page.getByTestId('escalation-confirmation-dialog').count()) !== 0) {
+      throw new Error('Duplicate preflight check should not open creation confirmation dialog');
+    }
+    if (!(await page.getByTestId('existing-escalations-panel').innerText()).includes('MOBL-314')) {
+      throw new Error('Expected preflight duplicate check to surface MOBL-314');
+    }
+
+    // D6) Bi-directional navigation Incident Detail <-> Connected Context preserving ?space=
+    await page.getByTestId('inspect-connected-context-link').click();
+    await page.getByRole('heading', { name: 'Connected context', exact: true }).waitFor();
+    await page.getByTestId('connected-context-space-select').selectOption('SAM1');
+    await page.getByTestId('work-items-space-section').getByText('Jira space work items (SAM1)').waitFor();
+    await page.getByTestId('work-items-space-section').getByText('Analyze FIXTURE-17').click();
+    await page.getByTestId('side-by-side-comparison').waitFor();
+    results.assertions.push(
+      'Global Page confirm-first comment & escalation modals, Demo Mode safety, duplicate guard, and ?space= navigation verified',
+    );
 
     await page.goto(`${baseUrl}?liveState=sample&route=/incidents/FIXTURE-21`, {
       waitUntil: 'networkidle',

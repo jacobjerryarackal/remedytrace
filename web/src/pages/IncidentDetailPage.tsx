@@ -1,13 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
-import type { WorkspaceSnapshot } from '@core/workspace-types';
+import { ArrowLeft, ArrowUpRight, Lock } from 'lucide-react';
+import type { CreateEscalationIssueOutcome, EscalationIssueDraftPreview } from '@core/escalation-issue';
+import type { DiscoveredEscalationIssue } from '@core/escalation-signature';
+import {
+  buildConnectedContextPath,
+  buildGlobalCommentConfirmationPreview,
+  evaluateGlobalEscalationEligibility,
+  isDemoModeWriteBlocked,
+  type GlobalCommentConfirmationPreview,
+} from '@core/incident-remediation-view';
+import type { LiveCorrectiveActionView, LiveMatchedHistoricalIncident } from '@core/live-incident-service';
+import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import {
   cleanDisplayTitle,
   extractSharedEvidenceTerms,
   splitTextByHighlightTerms,
 } from '@core/workspace-view-helpers';
+import {
+  triggerAddCorrectiveActionComment,
+  triggerCreateEscalationIssue,
+  triggerPrepareEscalationIssueDraft,
+} from '@/lib/workspace-client';
+import {
+  IncidentCommentConfirmationModal,
+  IncidentEscalationConfirmationModal,
+} from '@/components/IncidentActionModals';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   ActionStatusBadge,
   EmptyStatePanel,
@@ -37,7 +57,17 @@ function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
   );
 }
 
-export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+export function IncidentDetailPage({
+  snapshot,
+  mode = 'live',
+  selectedProjectKey = '',
+  onRefreshWorkspace = () => undefined,
+}: {
+  snapshot: WorkspaceSnapshot;
+  mode?: WorkspaceMode;
+  selectedProjectKey?: string;
+  onRefreshWorkspace?: () => void;
+}) {
   const { issueKey } = useParams<{ issueKey: string }>();
   const navigate = useNavigate();
 
@@ -48,8 +78,44 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
 
   const [selectedMatchIdx, setSelectedMatchIdx] = useState(0);
 
+  const [pendingComment, setPendingComment] = useState<GlobalCommentConfirmationPreview | null>(
+    null,
+  );
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [commentModalError, setCommentModalError] = useState<string | null>(null);
+  const [commentedKeys, setCommentedKeys] = useState<Record<string, boolean>>({});
+  const [actionNotice, setActionNotice] = useState<{
+    kind: 'success' | 'info' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const inFlightCommentKeysRef = useRef<Set<string>>(new Set());
+
+  const [preparingEscalation, setPreparingEscalation] = useState(false);
+  const [pendingEscalation, setPendingEscalation] = useState<EscalationIssueDraftPreview | null>(
+    null,
+  );
+  const [escalationSubmitting, setEscalationSubmitting] = useState(false);
+  const [escalationModalError, setEscalationModalError] = useState<string | null>(null);
+  const [sessionCreatedEscalation, setSessionCreatedEscalation] =
+    useState<CreateEscalationIssueOutcome | null>(null);
+  const [sessionDiscoveredEscalation, setSessionDiscoveredEscalation] =
+    useState<DiscoveredEscalationIssue | null>(null);
+  const [escalationNotice, setEscalationNotice] = useState<{
+    kind: 'success' | 'info' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const inFlightEscalationKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     setSelectedMatchIdx(0);
+    setPendingComment(null);
+    setCommentModalError(null);
+    setActionNotice(null);
+    setPendingEscalation(null);
+    setEscalationModalError(null);
+    setSessionCreatedEscalation(null);
+    setSessionDiscoveredEscalation(null);
+    setEscalationNotice(null);
   }, [incident?.key]);
 
   if (!incident) {
@@ -84,6 +150,180 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
     () => (activeMatch ? extractSharedEvidenceTerms(activeMatch.evidence.signals) : []),
     [activeMatch],
   );
+
+  const effectiveProjectKey = incident.projectKey ?? (selectedProjectKey || null);
+  const writesBlockedByDemo = isDemoModeWriteBlocked(mode, incident.isSyntheticDemo);
+  const escalationView = useMemo(
+    () =>
+      evaluateGlobalEscalationEligibility({
+        mode,
+        isSyntheticDemo: incident.isSyntheticDemo,
+        analysis,
+        sessionCreatedEscalation,
+        sessionDiscoveredEscalation,
+      }),
+    [mode, incident.isSyntheticDemo, analysis, sessionCreatedEscalation, sessionDiscoveredEscalation],
+  );
+
+  const handleOpenCommentModal = useCallback(
+    (match: LiveMatchedHistoricalIncident, action: LiveCorrectiveActionView) => {
+      if (writesBlockedByDemo) {
+        setActionNotice({
+          kind: 'info',
+          text: 'Demo Mode is read-only. Switch to Live Jira inside Jira to comment on corrective actions.',
+        });
+        return;
+      }
+      setCommentModalError(null);
+      setPendingComment(
+        buildGlobalCommentConfirmationPreview({
+          analysis,
+          match,
+          action,
+          isSyntheticDemo: incident.isSyntheticDemo,
+        }),
+      );
+    },
+    [writesBlockedByDemo, analysis, incident.isSyntheticDemo],
+  );
+
+  const handleConfirmComment = useCallback(async () => {
+    if (!pendingComment) return;
+    const lockKey = `${pendingComment.incidentIssueKey}::${pendingComment.targetActionIssueKey}`;
+    if (inFlightCommentKeysRef.current.has(lockKey)) {
+      return;
+    }
+    inFlightCommentKeysRef.current.add(lockKey);
+    setCommentSubmitting(true);
+    setCommentModalError(null);
+
+    try {
+      const outcome = await triggerAddCorrectiveActionComment({
+        mode,
+        isSyntheticDemo: incident.isSyntheticDemo,
+        incidentIssueKey: pendingComment.incidentIssueKey,
+        targetActionIssueKey: pendingComment.targetActionIssueKey,
+      });
+      setCommentedKeys((prev) => ({ ...prev, [pendingComment.targetActionIssueKey]: true }));
+      setActionNotice({
+        kind: outcome.duplicatePrevented ? 'info' : 'success',
+        text: outcome.message,
+      });
+      setPendingComment(null);
+      onRefreshWorkspace();
+    } catch (err) {
+      setCommentModalError(
+        err instanceof Error ? err.message : 'Unable to post comment to Jira.',
+      );
+    } finally {
+      inFlightCommentKeysRef.current.delete(lockKey);
+      setCommentSubmitting(false);
+    }
+  }, [pendingComment, mode, incident.isSyntheticDemo, onRefreshWorkspace]);
+
+  const handleOpenEscalationModal = useCallback(async () => {
+    if (writesBlockedByDemo) {
+      setEscalationNotice({
+        kind: 'info',
+        text: 'Demo Mode is read-only. Switch to Live Jira inside Jira to create escalation issues.',
+      });
+      return;
+    }
+    if (escalationView.hasExistingEscalation) {
+      setEscalationNotice({
+        kind: 'info',
+        text:
+          escalationView.blockedReason ??
+          'An existing RemedyTrace escalation already covers this incident pair.',
+      });
+      return;
+    }
+    if (preparingEscalation) return;
+
+    setPreparingEscalation(true);
+    setEscalationModalError(null);
+    setEscalationNotice(null);
+
+    try {
+      const prep = await triggerPrepareEscalationIssueDraft({
+        mode,
+        isSyntheticDemo: incident.isSyntheticDemo,
+        incidentIssueKey: analysis.assessment.issueKey,
+        requestedProjectKey: effectiveProjectKey,
+      });
+
+      if (prep.existingEscalation) {
+        setSessionDiscoveredEscalation(prep.existingEscalation);
+        setEscalationNotice({
+          kind: 'info',
+          text: `Existing RemedyTrace escalation ${prep.existingEscalation.issueKey} already covers this incident pair; duplicate creation prevented.`,
+        });
+        return;
+      }
+
+      if (!prep.draft) {
+        setEscalationNotice({
+          kind: 'error',
+          text: 'Unable to prepare escalation preview: empty draft returned.',
+        });
+        return;
+      }
+
+      setPendingEscalation(prep.draft);
+    } catch (err) {
+      setEscalationNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to prepare escalation issue draft.',
+      });
+    } finally {
+      setPreparingEscalation(false);
+    }
+  }, [
+    writesBlockedByDemo,
+    escalationView.hasExistingEscalation,
+    escalationView.blockedReason,
+    preparingEscalation,
+    mode,
+    incident.isSyntheticDemo,
+    analysis.assessment.issueKey,
+    effectiveProjectKey,
+  ]);
+
+  const handleConfirmCreateEscalation = useCallback(async () => {
+    if (!pendingEscalation) return;
+    const lockKey = `${analysis.assessment.issueKey}::${pendingEscalation.projectKey}`;
+    if (inFlightEscalationKeysRef.current.has(lockKey)) {
+      return;
+    }
+    inFlightEscalationKeysRef.current.add(lockKey);
+    setEscalationSubmitting(true);
+    setEscalationModalError(null);
+
+    try {
+      const outcome = await triggerCreateEscalationIssue({
+        mode,
+        isSyntheticDemo: incident.isSyntheticDemo,
+        incidentIssueKey: analysis.assessment.issueKey,
+        requestedProjectKey: pendingEscalation.projectKey,
+      });
+
+      setSessionCreatedEscalation(outcome);
+      const hasLinkFailures = outcome.linkFailures.length > 0;
+      setEscalationNotice({
+        kind: hasLinkFailures ? 'warning' : outcome.duplicatePrevented ? 'info' : 'success',
+        text: outcome.message,
+      });
+      setPendingEscalation(null);
+      onRefreshWorkspace();
+    } catch (err) {
+      setEscalationModalError(
+        err instanceof Error ? err.message : 'Unable to create escalation issue in Jira.',
+      );
+    } finally {
+      inFlightEscalationKeysRef.current.delete(lockKey);
+      setEscalationSubmitting(false);
+    }
+  }, [pendingEscalation, analysis.assessment.issueKey, mode, incident.isSyntheticDemo, onRefreshWorkspace]);
 
   return (
     <div className="space-y-6">
@@ -121,22 +361,35 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="incident-switcher" className="text-xs font-medium text-inkMuted">
-            Switch incident
-          </label>
-          <select
-            id="incident-switcher"
-            value={incident.key}
-            onChange={(e) => navigate(`/incidents/${encodeURIComponent(e.target.value)}`)}
-            className="h-9 rounded-md border border-borderStrong bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to={buildConnectedContextPath(effectiveProjectKey)}
+            data-testid="inspect-connected-context-link"
+            className="inline-flex h-9 items-center gap-1 rounded-md border border-borderStrong bg-surface px-3 text-xs font-medium text-accent transition-colors hover:bg-surfaceSubtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            {snapshot.incidents.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.key}
-              </option>
-            ))}
-          </select>
+            <span>
+              Inspect {effectiveProjectKey ?? 'workspace'} in Connected Context
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="incident-switcher" className="text-xs font-medium text-inkMuted">
+              Switch incident
+            </label>
+            <select
+              id="incident-switcher"
+              value={incident.key}
+              onChange={(e) => navigate(`/incidents/${encodeURIComponent(e.target.value)}`)}
+              className="h-9 rounded-md border border-borderStrong bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {snapshot.incidents.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.key}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -437,9 +690,80 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
 
           {/* Linked Corrective Actions */}
           <div className="rounded-md border border-borderHairline bg-surface p-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
-              Linked corrective actions ({activeMatch.historicalIssueKey})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+                Linked corrective actions ({activeMatch.historicalIssueKey})
+              </h3>
+
+              {!escalationView.hasExistingEscalation &&
+                activeMatch.correctiveActions.some((a) => a.isUnfinished) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="create-escalation-button"
+                    disabled={
+                      writesBlockedByDemo ||
+                      !escalationView.canCreateEscalation ||
+                      preparingEscalation ||
+                      escalationSubmitting
+                    }
+                    onClick={() => void handleOpenEscalationModal()}
+                  >
+                    {preparingEscalation ? 'Preparing draft...' : 'Create escalation issue'}
+                  </Button>
+                )}
+            </div>
+
+            {writesBlockedByDemo &&
+              activeMatch.correctiveActions.some((a) => a.isUnfinished) && (
+                <div
+                  data-testid="demo-read-only-write-notice"
+                  className="mt-3 flex items-center gap-2 rounded border border-borderHairline bg-surfaceSubtle px-3 py-2 text-xs text-inkMuted"
+                >
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-inkSubtle" aria-hidden="true" />
+                  <span>
+                    Demo Mode is strictly read-only. Jira comment and escalation writes are disabled
+                    for simulated records.
+                  </span>
+                </div>
+              )}
+
+            {actionNotice && (
+              <div
+                role="status"
+                data-testid="comment-action-notice"
+                className={`mt-3 rounded border px-3 py-2 text-xs ${
+                  actionNotice.kind === 'error'
+                    ? 'border-critBorder bg-critBg text-critText'
+                    : actionNotice.kind === 'warning'
+                      ? 'border-warnBorder bg-warnBg text-warnText'
+                      : actionNotice.kind === 'success'
+                        ? 'border-okBorder bg-okBg text-okText'
+                        : 'border-accentBorder bg-accentSoft text-accent'
+                }`}
+              >
+                {actionNotice.text}
+              </div>
+            )}
+
+            {escalationNotice && (
+              <div
+                role="status"
+                data-testid="escalation-action-notice"
+                className={`mt-3 rounded border px-3 py-2 text-xs ${
+                  escalationNotice.kind === 'error'
+                    ? 'border-critBorder bg-critBg text-critText'
+                    : escalationNotice.kind === 'warning'
+                      ? 'border-warnBorder bg-warnBg text-warnText'
+                      : escalationNotice.kind === 'success'
+                        ? 'border-okBorder bg-okBg text-okText'
+                        : 'border-accentBorder bg-accentSoft text-accent'
+                }`}
+              >
+                {escalationNotice.text}
+              </div>
+            )}
 
             {activeMatch.correctiveActions.length === 0 ? (
               <p className="mt-2 text-sm text-inkMuted">{activeMatch.correctiveActionsMessage}</p>
@@ -474,6 +798,23 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                     <p className="mt-0.5 text-inkSubtle">
                       {act.relationshipType} → {act.linkedHistoricalIncidentKey}
                     </p>
+                    {act.isUnfinished && (
+                      <div className="mt-2 border-t border-borderHairline pt-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            writesBlockedByDemo ||
+                            Boolean(commentedKeys[act.issueKey]) ||
+                            commentSubmitting
+                          }
+                          onClick={() => handleOpenCommentModal(activeMatch, act)}
+                        >
+                          {commentedKeys[act.issueKey] ? 'Comment posted' : 'Notify owner'}
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -488,6 +829,7 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                       <th className="px-3 py-2">Assignee</th>
                       <th className="px-3 py-2">Age / Due date</th>
                       <th className="px-3 py-2">Jira relationship</th>
+                      <th className="px-3 py-2 text-right">Follow-up</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-borderHairline">
@@ -520,6 +862,26 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
                         <td className="whitespace-nowrap px-3 py-2 text-inkMuted">
                           {act.relationshipType} → {act.linkedHistoricalIncidentKey}
                         </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {act.isUnfinished ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              data-testid={`notify-action-${act.issueKey}`}
+                              disabled={
+                                writesBlockedByDemo ||
+                                Boolean(commentedKeys[act.issueKey]) ||
+                                commentSubmitting
+                              }
+                              onClick={() => handleOpenCommentModal(activeMatch, act)}
+                            >
+                              {commentedKeys[act.issueKey] ? 'Comment posted' : 'Notify owner'}
+                            </Button>
+                          ) : (
+                            <span className="text-inkSubtle">Completed</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -529,16 +891,19 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
             )}
           </div>
 
-          {(analysis.existingEscalations?.length ?? 0) > 0 && (
+          {escalationView.existingEscalations.length > 0 && (
             <div
               data-testid="existing-escalations-panel"
               className="rounded-md border border-borderHairline bg-surface p-5"
             >
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
-                Existing RemedyTrace escalations
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+                  Existing RemedyTrace escalations
+                </h3>
+                <Badge variant="neutral">Duplicate creation prevented</Badge>
+              </div>
               <div className="mt-3 space-y-2.5">
-                {analysis.existingEscalations!.map((esc) => (
+                {escalationView.existingEscalations.map((esc) => (
                   <div
                     key={esc.issueKey}
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-borderHairline bg-canvas p-3 text-xs"
@@ -562,6 +927,36 @@ export function IncidentDetailPage({ snapshot }: { snapshot: WorkspaceSnapshot }
           )}
         </section>
       )}
+
+      <IncidentCommentConfirmationModal
+        preview={pendingComment}
+        submitting={commentSubmitting}
+        errorMessage={commentModalError}
+        alreadyCommented={
+          pendingComment ? Boolean(commentedKeys[pendingComment.targetActionIssueKey]) : false
+        }
+        onConfirm={() => void handleConfirmComment()}
+        onCancel={() => {
+          if (!commentSubmitting) {
+            setPendingComment(null);
+            setCommentModalError(null);
+          }
+        }}
+      />
+
+      <IncidentEscalationConfirmationModal
+        preview={pendingEscalation}
+        submitting={escalationSubmitting}
+        errorMessage={escalationModalError}
+        duplicateExists={escalationView.hasExistingEscalation}
+        onConfirm={() => void handleConfirmCreateEscalation()}
+        onCancel={() => {
+          if (!escalationSubmitting) {
+            setPendingEscalation(null);
+            setEscalationModalError(null);
+          }
+        }}
+      />
     </div>
   );
 }

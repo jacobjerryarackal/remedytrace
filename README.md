@@ -13,8 +13,9 @@ Recurring outages often happen not because teams failed to write postmortem acti
 ## Main Features
 
 - **Focused Overview (`jira:globalPage`):** Leads with a 3-stage focal progression (**Current incident → Matched earlier incident → Linked corrective action** showing owner/`Unassigned`, status, days open, and weighted signals), backed by a compact list of remaining matches.
-- **Side-by-Side Comparison & Highlighting:** Displays current and historical incidents side by side with shared evidence terms highlighted in summaries and descriptions, alongside raw score, exact feature weights, and weighted contributions.
+- **Side-by-Side Comparison, Confirm-First Global Remediation & Evidence Highlighting:** Displays current and historical incidents side by side with shared evidence terms highlighted, raw score, feature weights, confirm-first **Notify owner** (Jira comment) and **Create escalation issue** modals, duplicate-escalation protection, Demo Mode read-only enforcement, and direct navigation to **Connected Context** (`/connected-context?space=...`).
 - **Unified Remediation View:** Combines corrective-action filtering (status, overdue, text search, service dropdown) with transparent sorting by **Recurrence evidence** (linked later matches), **Age open**, and **Status**, responsive across desktop, tablet, and mobile.
+- **Connected Context (`feat/teamwork-graph` — Development v5.4.0+):** Optional Teamwork Graph explorer (`jira:globalPage` `/connected-context?space=...`) executing strictly via `api.asUser().requestTeamworkGraph(...)` across curated queries (`jiraSpaceWorkItems`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserReportedJiraWorkItems`, `atlassianUserInTeams`, `atlassianTeamsBySpace`, `first <= 25` cursor pagination), featuring an interactive Relationship Explorer, node/team expansion, inline page-1 preservation + Retry on transient `403`/network failures, explicit separation from Jira REST incident matching, and zero fabricated `Space -> Team` edges when `atlassianTeamsBySpace` returns empty.
 - **Native Jira Issue Panel (`jira:issuePanel`):** Built with Forge UI Kit (`@forge/react`), showing matched precedent, signal weights, days open on linked corrective actions, unfinished warnings, confirm-first **Add comment** and **Create escalation issue** actions (with persistent discovery of existing escalations), permission-denied / no-match states, and an **Open full view** deep link.
 - **Read-Only Rovo Assistant (`rovo:agent`):** Exposes **5** strictly read-only (`actionVerb: GET`) actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`) with structured lookup failure reporting (`ISSUE_NOT_FOUND`, `INVALID_ISSUE_KEY`, `PERMISSION_DENIED`) separate from confirmation-gated Jira UI writes.
 - **Atlassian Rovo MCP Server (`rovo:mcp`):** Declares `RemedyTrace MCP` (`app.rovo.tag: remtrace`) exposing **4** strictly read-only (`actionVerb: GET`) tools (`find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`), excluding `get_foundation_status` and all Jira write operations. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
@@ -40,9 +41,10 @@ flowchart TB
     JCLIENT["Jira REST v3 Clients (api.asUser + HTTP 429 Backoff)"]
   end
 
-  subgraph JiraCloud["Atlassian Jira Cloud REST API v3"]
+  subgraph JiraCloud["Atlassian Jira Cloud REST API v3 & Teamwork Graph"]
     READ["Search JQL, Issue/Link/Type Metadata, Issue Properties (read:jira-work)"]
     WRITE["Confirm-First Comments, Escalation Issues & Links, Sample Bulk Data (write:jira-work)"]
+    TWG["Teamwork Graph Preview GraphQL (api.asUser, 5 read:graph:* scopes on dev branch)"]
   end
 
   GP --> RES
@@ -52,15 +54,18 @@ flowchart TB
   RES --> CORE
   ACT --> CORE
   RES --> JCLIENT
+  RES --> TWG
   ACT --> JCLIENT
   JCLIENT --> READ
   JCLIENT --> WRITE
 ```
 
 ### Security & Permissions Guarantee
-- **Declared Forge Scopes (`manifest.yml`):** Strictly `read:jira-work` and `write:jira-work`.
+- **Declared Forge Scopes (`manifest.yml`):**
+  - `main` / Production (`v2.5.0`): strictly `read:jira-work` and `write:jira-work`.
+  - `feat/teamwork-graph` / Development (`v5.4.0+`): adds 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) via `api.asUser().requestTeamworkGraph(...)` (`write:graph:*` absent).
 - **Zero External Egress / External DB:** No `permissions.external` declarations, no `@forge/kvs` / `@forge/storage` database copies, and zero outbound external `fetch` calls.
-- **Confirmation-Gated Writes:** Live matching, Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only `GET` Jira lookups via `api.asUser()`. Posting comments, creating escalation issues, or loading/removing `remedytrace-demo` sample records are restricted to Jira UI confirmation modals with server-side validation and duplicate guards.
+- **Confirmation-Gated Writes & Demo Isolation:** Live matching, Connected Context, Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only lookups via `api.asUser()`. Demo Mode is strictly read-only on both UI and client bridges. Posting comments, creating escalation issues, or loading/removing `remedytrace-demo` sample records are restricted to Jira UI confirmation modals (in both Global Page Incident Detail and Jira Issue Panel) with server-side validation and duplicate guards.
 
 ---
 
@@ -160,9 +165,10 @@ For fresh Jira Cloud site judge setup, see **[docs/JUDGE_TESTING.md](docs/JUDGE_
 
 ---
 
-## Considered and Deferred
+## Teamwork Graph Scope & Bonus Trade-Off Note
 
-- **Atlassian Teamwork Graph (`Phase 12`, `requestTeamworkGraph`):** Investigated during Stage 1 feasibility analysis (see [docs/TEAMWORK_GRAPH_FEASIBILITY.md](docs/TEAMWORK_GRAPH_FEASIBILITY.md)) and intentionally **deferred**. Declaring `read:graph:*` scopes requires **Organization Administrator** permissions to install or upgrade the app, creating an unnecessary installation constraint for external judges evaluating RemedyTrace via a Forge installation link. Existing Jira REST API v3 `issuelinks`, subtasks, and explicit metadata already provide the authoritative incident and corrective-action relationships RemedyTrace requires. RemedyTrace does not claim Teamwork Graph integration or Teamwork Graph bonus eligibility.
+- **Branch / Environment Scope Split:** Atlassian Teamwork Graph (`requestTeamworkGraph` + Connected Context) is implemented and live-verified on branch `feat/teamwork-graph` (Development **`5.4.0+`**; see [docs/TEAMWORK_GRAPH_FEASIBILITY.md](docs/TEAMWORK_GRAPH_FEASIBILITY.md)). Production (`main`, **`2.5.0`**) remains intentionally free of `read:graph:*` scopes so Site Administrators without **Organization Administrator** rights can install cleanly without org-level scope friction.
+- **Zero Substitution:** Even on `feat/teamwork-graph`, deterministic Jira REST v3 matching, Rovo actions, and MCP tools do not depend on Teamwork Graph and remain fully operational if Teamwork Graph scopes are ungranted or unavailable.
 
 ---
 

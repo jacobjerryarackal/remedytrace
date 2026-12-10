@@ -1,8 +1,13 @@
-# RemedyTrace — Phase 12 Teamwork Graph Integration Feasibility Audit
+# RemedyTrace — Phase 12 Teamwork Graph Integration Feasibility & Verification
 
-> **Decision — Deferred:** Teamwork Graph was investigated but deferred because its required permissions introduce an installation constraint for external judges. RemedyTrace does not currently claim Teamwork Graph integration or bonus eligibility.
+> **Current Status (`feat/teamwork-graph` — Development `5.4.0+`):** Initially deferred prior to `v0.11.0`/`v2.5.0` production due to the Organization Administrator installation requirement, then implemented and verified on the isolated `feat/teamwork-graph` branch against `one-atlas-fgyy.atlassian.net` (`5.1.0`–`5.4.0`). **Production (`main` `v2.5.0`) remains unmodified without `read:graph:*` scopes.**
 
-**Status:** Stage 1 Feasibility Audit Complete — **Deferred (No Code or Scope Changes Applied)**  
+**Status:** Curated Query Client + Connected Context UI Implemented & Verified in `development` (Org-Admin Trade-Off Preserved for Production)
+**Verified Live Development Facts (`5.1.0`–`5.4.0` on `one-atlas-fgyy.atlassian.net`):**
+- Root field `jiraWorkItem(id)` is **not** defined in the live Teamwork Graph schema and was excluded; operation names require `<company>_<operation>` format (`remedytrace_*`).
+- Verified curated queries (`first <= 25`, cursor-paginated via `$after` + `pageInfo`): `jiraSpaceWorkItems` (`25 + 8 = 33` items on `MOBL`), `atlassianUserReportedJiraWorkItems` (`25 + 8 = 33` items), `atlassianUserAssignedJiraWorkItems` (`6` items), `atlassianUserInTeams` (`20` personal user memberships), and `atlassianTeamsBySpace` (`0` links on `MOBL`, displayed explicitly as unavailable with zero fabricated edges).
+- Global Page **Connected Context** (`/connected-context?space=<PROJECT_KEY>`) preserves existing page-1 rows on intermittent `permission-or-scope-unavailable` (`403`) or gateway errors and supports inline retry, node/team expansion, and bi-directional navigation with **Incident Detail**.
+- Persisted Cypher (`customQuery`) remains unimplemented/optional; Jira REST v3 stays primary/fallback.
 **Target App ID:** `ari:cloud:ecosystem::app/687cc33d-db4b-4248-87f0-9b91191d3b62`  
 **Development Site:** `one-atlas-fgyy.atlassian.net` (`Version 4` / `4.8.0`, Forge CLI `16.0.0`, `Runs on Atlassian` eligible)  
 **Installed SDK Packages:** `@forge/api` (`^8.5.1`), `@forge/bridge` (`^7.4.0`), `@forge/react` (`^12.6.0`), `@forge/resolver` (`^2.0.2`)

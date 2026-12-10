@@ -70,7 +70,7 @@ External MCP exposure for Forge apps is **disabled by default**. Before any MCP 
    - `summarize_remediation_evidence`
    - `draft_escalation`
 
-Additionally, during OAuth 2.1 connection, the connecting user reviews and approves the app's declared OAuth scopes (`read:jira-work`, `write:jira-work`) for that site—even though every MCP tool executes read-only `GET` queries.
+Additionally, during OAuth 2.1 connection, the connecting user reviews and approves the app's declared OAuth scopes for that environment (`read:jira-work`, `write:jira-work` in `production` `v2.5.0`; plus the 5 read-only `read:graph:*` Connected Context scopes on `feat/teamwork-graph` `development` builds)—even though every MCP tool executes strictly read-only Jira REST `GET` queries.
 
 ---
 
@@ -135,4 +135,4 @@ Before testing in MCP Inspector or an AI client, open RemedyTrace's **Incidents*
 - **Installed app required:** Tools only work against Jira Cloud sites where RemedyTrace is actively installed (`forge install`).
 - **Per-site admin opt-in required:** External tools remain hidden until a site/org admin enables them under **Atlassian Administration → Apps → Sites → `<site>` → Connected apps**.
 - **Personal user app consent caveat (`api.asUser()`):** Atlassian documents a known Preview caveat where remote `api.asUser()` tool calls from third-party clients can fail unless the invoking user already has a consent entry for the app in their personal Atlassian profile ([Connected apps](https://id.atlassian.com/manage-profile/apps)). Opening RemedyTrace inside Jira once as that user establishes user consent before remote MCP calls.
-- **Permission & scope boundaries:** Tool calls execute strictly under the invoking user's Jira permissions (`read:jira-work`) and inspect up to `100` eligible incidents in the last `365` days.
+- **Permission & scope boundaries:** MCP tool calls execute strictly under the invoking user's Jira permissions (`read:jira-work`) and inspect up to `100` eligible incidents in the last `365` days. On `feat/teamwork-graph` development builds (`5.0.0`–`5.4.0+`), adding `read:graph:*` scopes for the Connected Context UI requires **Organization Administrator** approval at installation time (`production` `v2.5.0` does not declare `read:graph:*`).
