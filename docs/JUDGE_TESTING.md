@@ -186,17 +186,17 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 
 ## 15. Permissions & Data Handling
 
-- All Jira reads and writes run via `api.asUser()` using the active user's Jira permissions (`read:jira-work` and `write:jira-work`).
-- **Read-only Rovo separation & confirm-first writes:** All Rovo actions only read Jira via `api.asUser()`. Demo Mode blocks all Jira writes client-side and in UI controls. Adding a corrective-action comment or creating an escalation issue from either the **Jira Issue Panel** or the **Global Page Incident Detail** view requires explicit modal confirmation showing exact target keys, summary/body preview, and sample warnings before executing via `api.asUser()` with duplicate-prevention checks. Loading or removing `remedytrace-demo` sample records likewise requires explicit confirmation dialogs.
-- **No external API egress:** `manifest.yml` declares zero external network permissions (`permissions.external` is absent); Jira incident data never leaves Atlassian Forge / Jira Cloud.
-- **No separate database copy:** RemedyTrace reads live Jira issues directly without replicating Jira data into Forge Storage/KVS or external databases.
+- All Jira reads, Teamwork Graph queries, and Jira writes run via `api.asUser()` using the active user's permissions (`read:jira-work`, `write:jira-work`, plus the 5 read-only `read:graph:*` scopes on `feat/teamwork-graph`; `main` Production `v2.5.0` omits `read:graph:*`).
+- **Read-only MCP vs. confirmation-gated Jira writes:** All 4 `rovo:mcp` tools are strictly read-only (`actionVerb: GET`). In `rovo:agent` (`remedytrace-assistant` + `remedytrace-triage-skill`), the 5 `GET` actions are read-only while `create_escalation` (`actionVerb: CREATE`) strictly requires `confirmed: true` after explicit confirmation and checks duplicates first. Demo Mode blocks all Jira writes client-side and in UI controls. Adding a corrective-action comment or creating an escalation issue from either the **Jira Issue Panel** or the **Global Page Incident Detail** view requires explicit modal confirmation showing exact target keys, summary/body preview, and sample warnings before executing via `api.asUser()` with duplicate-prevention checks. Loading or removing `remedytrace-demo` sample records likewise requires explicit confirmation dialogs.
+- **No external API egress:** `manifest.yml` declares zero external network permissions (`permissions.external` is absent); Jira incident and graph data never leave Atlassian Forge / Atlassian Cloud.
+- **No separate database copy:** RemedyTrace reads live Jira issues and Teamwork Graph relationships on demand without replicating data into Forge Storage/KVS or external databases.
 
 ## 16. Known Limitations
 
-- **Bounded retrieval window:** Live workspace matching scans up to **100** eligible incidents (`4` pages × `25`) within the last **365 days** to comply with Forge execution limits and Jira API guardrails.
+- **Bounded retrieval window:** Live workspace matching scans up to **100** eligible incidents (`4` pages × `25`) within the last **365 days** to comply with Forge execution limits and Jira API guardrails; Connected Context Teamwork Graph queries fetch up to **25** items per page (`$after` cursor pagination).
 - **No hold-out evaluation dataset yet:** The offline evaluation suite measures regression behavior across the 25 synthetic fixtures (`remedytrace-synthetic-golden-v1`); real-world generalization on uncurated sites is not yet benchmarked against a separate hold-out corpus.
 - **Project issue-type fallback:** Projects lacking an `Incident` issue type receive `Task` + label `incident` when sample data is loaded; ordinary Tasks without the `incident` label remain excluded from live matching.
-- **Rovo availability:** Rovo agent testing requires a Rovo-enabled Jira Cloud site; core UI and matching operate independently.
+- **Rovo, MCP & Teamwork Graph Preview availability:** Rovo agent (`remedytrace-assistant`), `remedytrace-triage-skill` (Preview), `rovo:mcp` (Preview), and Teamwork Graph (`read:graph:*`, Preview requiring Organization Admin consent) depend on tenant features and admin opt-in. When any of them is unavailable, core UI incident matching and corrective-action workflows operate independently via Jira REST API v3.
 
 ## 17. Troubleshooting
 

@@ -65,7 +65,7 @@ flowchart TB
   - `main` / Production (`v2.5.0`): strictly `read:jira-work` and `write:jira-work`.
   - `feat/teamwork-graph` / Development (`v5.4.0+`): adds 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) via `api.asUser().requestTeamworkGraph(...)` (`write:graph:*` absent).
 - **Zero External Egress / External DB:** No `permissions.external` declarations, no `@forge/kvs` / `@forge/storage` database copies, and zero outbound external `fetch` calls.
-- **Confirmation-Gated Writes & Demo Isolation:** Live matching, Connected Context, Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only lookups via `api.asUser()`. Demo Mode is strictly read-only on both UI and client bridges. Posting comments, creating escalation issues, or loading/removing `remedytrace-demo` sample records are restricted to Jira UI confirmation modals (in both Global Page Incident Detail and Jira Issue Panel) with server-side validation and duplicate guards.
+- **Confirmation-Gated Writes & Demo Isolation:** Live matching, Connected Context, `RemedyTrace MCP` (`rovo:mcp`, 4 `GET` tools), and the 5 `GET` actions on Rovo Assistant (`rovo:agent`) strictly perform read-only lookups via `api.asUser()`. Demo Mode is strictly read-only on both UI and client bridges. Posting comments, loading/removing `remedytrace-demo` sample records, and creating escalation issues require explicit confirmation—via UI confirmation modals (Global Page Incident Detail and Jira Issue Panel) or explicit `confirmed: true` on Rovo's Agent-only `create_escalation` (`CREATE`) action—with server-side validation and duplicate guards.
 
 ---
 
