@@ -23,7 +23,7 @@ import type {
 import type { RequestJiraLike } from './jira-discovery-client';
 
 const CURRENT_ISSUE_FIELDS =
-  'summary,description,status,labels,components,issuetype,created,project,issuelinks,subtasks';
+  'summary,description,status,labels,components,issuetype,created,project,issuelinks,subtasks,assignee';
 
 export function formatJiraHttpError(error: unknown): string {
   if (error && typeof error === 'object') {

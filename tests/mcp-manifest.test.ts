@@ -211,8 +211,17 @@ describe('Phase 11 Rovo MCP manifest validation', () => {
     }
   });
 
-  test('adds zero new Forge permission scopes and zero external egress declarations', () => {
-    expect(parsed.scopes).toEqual(['read:jira-work', 'write:jira-work']);
+  test('declares only Jira work scopes and read-only Teamwork Graph scopes with zero external egress', () => {
+    expect(parsed.scopes).toEqual([
+      'read:jira-work',
+      'write:jira-work',
+      'read:graph:issue:jira',
+      'read:graph:issue-status:jira',
+      'read:graph:project:jira',
+      'read:graph:user:atlassian',
+      'read:graph:team:atlassian',
+    ]);
+    expect(parsed.scopes.some((s) => s.startsWith('write:graph:'))).toBe(false);
     expect(manifestText).not.toMatch(/^\s*external:/m);
   });
 });
