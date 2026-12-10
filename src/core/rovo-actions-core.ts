@@ -8,6 +8,11 @@ import {
   buildEscalationDraft,
   NOTHING_WRITTEN_STATEMENT,
 } from './escalation-draft';
+import {
+  executeCreateEscalationIssue,
+  prepareEscalationIssueDraft,
+  type JiraEscalationGateway,
+} from './escalation-issue';
 import { DEFAULT_MATCHING_CONFIG } from './incident-intelligence/config';
 
 function getConfiguredThresholds() {
@@ -559,4 +564,185 @@ export async function executeDraftEscalation(
       formatError,
     });
   }
+}
+
+function extractConfirmedFlag(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  return (payload as { confirmed?: unknown }).confirmed === true;
+}
+
+function extractOptionalProjectKey(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const raw = (payload as { projectKey?: unknown }).projectKey;
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim().toUpperCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export async function executeCreateEscalationRovo(
+  payload: unknown,
+  dataSource: JiraReadDataSource,
+  escalationGateway: JiraEscalationGateway,
+  nowIso?: string,
+) {
+  const issueKey = extractIssueKeyInput(payload);
+  const invalid = validateKeyOrFailure(
+    issueKey,
+    'Jira issue key (issueKey) is required to create an escalation issue.',
+  );
+  if (invalid) {
+    return {
+      ...invalid,
+      sourceAction: 'create_escalation' as const,
+      confirmationRequired: false,
+      created: false,
+      duplicatePrevented: false,
+      writePerformed: false as const,
+      nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+    };
+  }
+
+  const confirmed = extractConfirmedFlag(payload);
+  const requestedProjectKey = extractOptionalProjectKey(payload);
+  const thresholds = getConfiguredThresholds();
+
+  if (!confirmed) {
+    const prep = await prepareEscalationIssueDraft({
+      incidentIssueKey: issueKey!,
+      requestedProjectKey,
+      dataSource,
+      escalationGateway,
+      nowIso,
+    });
+
+    if (!prep.ok) {
+      const lookupFailed =
+        prep.errorType === 'PERMISSION_DENIED' ||
+        prep.errorType === 'ISSUE_NOT_FOUND' ||
+        prep.errorType === 'RATE_LIMITED' ||
+        prep.errorType === 'API_ERROR';
+      return {
+        ok: false as const,
+        lookupFailed,
+        analysisStatus: lookupFailed ? ('lookup-failed' as const) : undefined,
+        resultCategory: lookupFailed ? ('lookup-failed' as const) : undefined,
+        sourceAction: 'create_escalation' as const,
+        confirmationRequired: true,
+        created: false,
+        duplicatePrevented: false,
+        writePerformed: false as const,
+        nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+        thresholds,
+        issueKey: issueKey!,
+        errorType: prep.errorType,
+        error: prep.error,
+      };
+    }
+
+    if (prep.existingEscalation) {
+      const existing = prep.existingEscalation;
+      return {
+        ok: true as const,
+        lookupFailed: false,
+        sourceAction: 'create_escalation' as const,
+        confirmationRequired: false,
+        created: false,
+        duplicatePrevented: true,
+        writePerformed: false as const,
+        nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+        thresholds,
+        existingEscalationStatus: 'found' as const,
+        existingEscalation: existing,
+        existingEscalations: [existing],
+        issueKey: issueKey!,
+        escalationIssueKey: existing.issueKey,
+        issueUrl: existing.issueUrl,
+        projectKey: prep.draft.projectKey,
+        summary: existing.summary,
+        preview: prep.draft,
+        isSampleDemoIssue: existing.isSampleDemoIssue || prep.draft.isSampleDemoIssue,
+        message: `Existing escalation ${existing.issueKey} (${existing.status ?? 'Unknown status'}) already covers ${issueKey!} -> ${existing.earlierIncidentKey}; duplicate creation prevented. ${NOTHING_WRITTEN_STATEMENT}`,
+      };
+    }
+
+    return {
+      ok: false as const,
+      lookupFailed: false,
+      sourceAction: 'create_escalation' as const,
+      confirmationRequired: true,
+      created: false,
+      duplicatePrevented: false,
+      writePerformed: false as const,
+      nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+      thresholds,
+      existingEscalationStatus: 'none-found' as const,
+      existingEscalation: null,
+      existingEscalations: [],
+      issueKey: issueKey!,
+      projectKey: prep.draft.projectKey,
+      preview: prep.draft,
+      isSampleDemoIssue: prep.draft.isSampleDemoIssue,
+      message: `Explicit user confirmation (confirmed: true) is required before creating Jira escalation issue "${prep.draft.summary}" in ${prep.draft.projectKey}. ${NOTHING_WRITTEN_STATEMENT}`,
+    };
+  }
+
+  const outcome = await executeCreateEscalationIssue({
+    incidentIssueKey: issueKey!,
+    requestedProjectKey,
+    dataSource,
+    escalationGateway,
+    nowIso,
+  });
+
+  if (!outcome.ok) {
+    const lookupFailed =
+      outcome.errorType === 'PERMISSION_DENIED' ||
+      outcome.errorType === 'ISSUE_NOT_FOUND' ||
+      outcome.errorType === 'RATE_LIMITED' ||
+      outcome.errorType === 'API_ERROR';
+    return {
+      ok: false as const,
+      lookupFailed,
+      analysisStatus: lookupFailed ? ('lookup-failed' as const) : undefined,
+      resultCategory: lookupFailed ? ('lookup-failed' as const) : undefined,
+      sourceAction: 'create_escalation' as const,
+      confirmationRequired: false,
+      created: false,
+      duplicatePrevented: false,
+      writePerformed: false as const,
+      nothingWrittenStatement: NOTHING_WRITTEN_STATEMENT,
+      thresholds,
+      issueKey: issueKey!,
+      errorType: outcome.errorType,
+      error: outcome.error,
+    };
+  }
+
+  return {
+    ok: true as const,
+    lookupFailed: false,
+    sourceAction: 'create_escalation' as const,
+    confirmationRequired: false,
+    created: outcome.created,
+    duplicatePrevented: outcome.duplicatePrevented,
+    writePerformed: outcome.created,
+    nothingWrittenStatement: outcome.created ? null : NOTHING_WRITTEN_STATEMENT,
+    thresholds,
+    issueKey: issueKey!,
+    escalationIssueKey: outcome.issueKey,
+    issueUrl: outcome.issueUrl,
+    projectKey: outcome.projectKey,
+    issueTypeName: outcome.issueTypeName,
+    summary: outcome.summary,
+    linkedKeys: outcome.linkedKeys,
+    linkFailures: outcome.linkFailures,
+    isSampleDemoIssue: outcome.isSampleDemoIssue,
+    message: outcome.message,
+  };
 }

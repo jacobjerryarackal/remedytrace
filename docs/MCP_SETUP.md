@@ -19,7 +19,8 @@ The `remedytrace-mcp` module exposes **only** the following 4 read-only Jira too
 
 Explicitly **excluded** from MCP exposure:
 - `get_foundation_status` (internal diagnostics only)
-- All Jira write operations (`addCorrectiveActionComment`, sample-data creation/removal — those remain confirmation-gated inside Jira UI only)
+- `create_escalation` (`actionVerb: CREATE` — restricted to `rovo:agent` with explicit user `confirmed: true` confirmation; never exposed via `rovo:mcp`)
+- All Jira UI write operations (`addCorrectiveActionComment`, `createEscalationIssue`, sample-data creation/removal — those remain confirmation-gated inside Jira UI / Assistant only)
 
 ---
 
@@ -135,4 +136,4 @@ Before testing in MCP Inspector or an AI client, open RemedyTrace's **Incidents*
 - **Installed app required:** Tools only work against Jira Cloud sites where RemedyTrace is actively installed (`forge install`).
 - **Per-site admin opt-in required:** External tools remain hidden until a site/org admin enables them under **Atlassian Administration → Apps → Sites → `<site>` → Connected apps**.
 - **Personal user app consent caveat (`api.asUser()`):** Atlassian documents a known Preview caveat where remote `api.asUser()` tool calls from third-party clients can fail unless the invoking user already has a consent entry for the app in their personal Atlassian profile ([Connected apps](https://id.atlassian.com/manage-profile/apps)). Opening RemedyTrace inside Jira once as that user establishes user consent before remote MCP calls.
-- **Permission & scope boundaries:** MCP tool calls execute strictly under the invoking user's Jira permissions (`read:jira-work`) and inspect up to `100` eligible incidents in the last `365` days. On `feat/teamwork-graph` development builds (`5.0.0`–`5.4.0+`), adding `read:graph:*` scopes for the Connected Context UI requires **Organization Administrator** approval at installation time (`production` `v2.5.0` does not declare `read:graph:*`).
+- **Permission & scope boundaries:** MCP tool calls execute strictly under the invoking user's Jira permissions (`read:jira-work`) and inspect up to `100` eligible incidents in the last `365` days. On `feat/teamwork-graph` development builds (`5.0.0`+), adding `read:graph:*` scopes for the Connected Context UI requires **Organization Administrator** approval at installation time (`production` `v2.5.0` does not declare `read:graph:*`). Phase 5 additions (`create_escalation` `CREATE` action and `remedytrace-triage-skill` `rovo:skill` Preview module) do not add any new OAuth scopes and remain excluded from `rovo:mcp`.

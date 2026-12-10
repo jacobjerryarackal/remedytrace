@@ -1,13 +1,16 @@
 import {
+  executeCreateEscalationRovo as executeCreateEscalationCore,
   executeDraftEscalation as executeDraftCore,
   executeFindSimilarIncidents as executeFindCore,
   executeGetLinkedCorrectiveActions as executeActionsCore,
   executeSummarizeRemediationEvidence as executeSummaryCore,
   extractIssueKeyInput,
 } from '../core/rovo-actions-core';
+import type { JiraEscalationGateway } from '../core/escalation-issue';
 import type { JiraReadDataSource } from '../core/live-incident-service';
 import {
   createAsUserJiraDataSource,
+  createAsUserJiraEscalationGateway,
   formatJiraHttpError,
 } from '../jira/incident-client';
 
@@ -102,6 +105,38 @@ export async function summarizeRemediationEvidenceAction(
     existingEscalationStatus: result.existingEscalationStatus,
     existingEscalationKey: result.existingEscalation?.issueKey ?? null,
     hasThresholds: Boolean(result.thresholds),
+    errorType: 'errorType' in result ? result.errorType : null,
+  });
+  return result;
+}
+
+export function executeCreateEscalation(
+  payload: unknown,
+  dataSource: JiraReadDataSource,
+  escalationGateway: JiraEscalationGateway,
+) {
+  return executeCreateEscalationCore(payload, dataSource, escalationGateway);
+}
+
+export async function createEscalationAction(payload: unknown = {}, context: unknown = {}) {
+  const issueKey = extractIssueKeyInput(payload);
+  const confirmedProvided =
+    Boolean(payload && typeof payload === 'object' && (payload as { confirmed?: unknown }).confirmed === true);
+  const result = await executeCreateEscalation(
+    payload,
+    createAsUserJiraDataSource(),
+    createAsUserJiraEscalationGateway(),
+  );
+  console.info('createEscalationAction completed', {
+    hasContext: Boolean(context),
+    issueKey: issueKey ?? 'missing',
+    confirmedProvided,
+    ok: result.ok,
+    confirmationRequired: result.confirmationRequired,
+    created: result.created,
+    duplicatePrevented: result.duplicatePrevented,
+    writePerformed: result.writePerformed,
+    escalationIssueKey: 'escalationIssueKey' in result ? result.escalationIssueKey : null,
     errorType: 'errorType' in result ? result.errorType : null,
   });
   return result;

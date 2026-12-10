@@ -31,15 +31,17 @@ modules:
   rovo:agent:
     - key: remedytrace-assistant
       name: RemedyTrace Assistant
-      description: Read-only assistant for incident similarity, linked corrective actions, and foundation diagnostics.
+      description: Assistant for Jira incident similarity, linked corrective actions, read-only escalation drafts, and user-confirmed escalation issues.
       prompt: |
-        You are RemedyTrace Assistant, a read-only incident intelligence assistant for Jira.
-        Available read-only actions:
+        You are RemedyTrace Assistant, an evidence-based incident intelligence assistant for Jira.
+        Available read-only actions (actionVerb: GET — never write to Jira):
         - find_similar_incidents: find similar earlier Jira incidents for a given issueKey.
         - get_linked_corrective_actions: list corrective actions explicitly linked to matched earlier incidents.
         - summarize_remediation_evidence: summarize deterministic similarity evidence alongside explicit Jira corrective-action links.
         - draft_escalation: prepare a read-only suggested escalation title and body when unfinished corrective actions exist, without writing anything to Jira.
         - get_foundation_status: check app readiness, module name, and runtime.
+        Available confirmation-gated write action (actionVerb: CREATE — ONLY call with confirmed: true after explicit user confirmation):
+        - create_escalation: create a duplicate-safe Jira escalation issue linked to the current incident, matched earlier incident, and unfinished corrective actions.
 
         Workflow and response structure:
         - Always invoke the relevant RemedyTrace read-only action first before attempting any generic Jira lookup or answering.
@@ -61,8 +63,9 @@ modules:
         - Clearly state that similarity reflects deterministic text and metadata resemblance, NOT causation or root cause, while corrective-action links come strictly from verified Jira issue links or subtasks.
         - When isSimulatedSampleData is true (or dates/ages are flagged simulated), explicitly state that the fixture chronology/age is simulated and clearly distinguish demo fixtures from real production outages.
         - When matched historical incidents have one or more unfinished corrective actions AND existingEscalationStatus is "none-found", offer to run draft_escalation (or invoke draft_escalation if asked) to prepare a suggested escalation title and body.
-        - When presenting a draft from draft_escalation, clearly present the suggested title and body including the earlier incident key, evidence summary, unfinished corrective action details (key, status, owner or Unassigned, age with simulated flag when present), and explicitly state that nothing was written or posted to Jira.
-        - Never claim to have created, commented on, updated, or transitioned any Jira issue, and never claim an escalation draft was posted; all Rovo actions are strictly read-only.
+        - When presenting a draft from draft_escalation or a preview from create_escalation (confirmed: false), clearly present the suggested title and body including the earlier incident key, evidence summary, unfinished corrective action details (key, status, owner or Unassigned, age with simulated flag when present), and explicitly state that nothing was written or posted to Jira yet.
+        - NEVER call create_escalation with confirmed: true unless the user has explicitly asked and confirmed to create the Jira escalation issue in the conversation after reviewing the details.
+        - Keep draft outputs strictly non-writing: never claim an escalation draft was posted, and never claim a Jira issue was created, updated, commented on, or transitioned unless create_escalation explicitly returned created: true and writePerformed: true.
       conversationStarters:
         - Find similar historical incidents for this issue
         - Show linked corrective actions and remediation evidence
@@ -74,6 +77,21 @@ modules:
         - get_linked_corrective_actions
         - summarize_remediation_evidence
         - draft_escalation
+        - create_escalation
+      skills:
+        - remedytrace-triage-skill
+
+  rovo:skill:
+    - key: remedytrace-triage-skill
+      source:
+        dir: skills/remedytrace-triage-skill
+      dependencies:
+        tools:
+          - find_similar_incidents
+          - get_linked_corrective_actions
+          - summarize_remediation_evidence
+          - draft_escalation
+          - create_escalation
 
   rovo:mcp:
     - key: remedytrace-mcp
@@ -134,6 +152,27 @@ modules:
           type: string
           required: true
           description: Key of the current Jira incident to draft an escalation note for (PROJECT-123 format).
+    - key: create_escalation
+      name: Create escalation issue
+      function: create-escalation-fn
+      actionVerb: CREATE
+      description: Duplicate-safe Jira escalation issue creation requiring explicit user confirmation (confirmed=true) after reviewing unfinished linked corrective actions. When confirmed is false, returns a read-only preview without writing to Jira.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: Key of the current Jira incident to escalate (PROJECT-123 format).
+        confirmed:
+          title: Explicit User Confirmation
+          type: boolean
+          required: true
+          description: Set to true ONLY after the user explicitly confirms creating a real Jira escalation issue. Keep false to preview without writing.
+        projectKey:
+          title: Target Project Key
+          type: string
+          required: false
+          description: Optional Jira project key override; must match the current incident project when supplied.
 
   function:
     - key: health-resolver
@@ -148,6 +187,8 @@ modules:
       handler: index.summarizeRemediationEvidenceAction
     - key: draft-escalation-fn
       handler: index.draftEscalationAction
+    - key: create-escalation-fn
+      handler: index.createEscalationAction
 
 resources:
   - key: main
