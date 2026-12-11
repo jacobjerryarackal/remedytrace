@@ -474,8 +474,11 @@ export function ConnectedContextPage({
               <span>Teamwork Graph access is unavailable or failed</span>
             </div>
             <p className="mt-1 text-xs text-inkMuted">
-              All curated graph queries failed or returned permission errors. Jira REST incident
-              analysis remains available across the rest of RemedyTrace.
+              All curated graph queries failed or returned permission errors. An{' '}
+              <strong className="font-medium text-ink">Organization Administrator</strong> must
+              approve RemedyTrace&apos;s five <code className="font-mono">read:graph:*</code> scopes
+              for this site during installation or upgrade. Jira REST incident analysis remains
+              available across the rest of RemedyTrace.
             </p>
             {contextData.limitations.length > 0 && (
               <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-inkMuted">

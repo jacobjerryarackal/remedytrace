@@ -4,35 +4,48 @@
 
 ---
 
-## 1. Prerequisites & Site-Admin Requirement
+## 1. Prerequisites & Administrator Consent Requirements
 
-- **Atlassian Jira Cloud site:** Any Jira Cloud Software or Jira Service Management (JSM) site where you hold **Jira Site Administrator** (or Organization Admin) privileges.
-- **Admin requirement for installation:** Installing or upgrading a Forge app that declares `read:jira-work` and `write:jira-work` requires an Atlassian Site Administrator on the target Jira Cloud tenant.
-- **Project permissions for testing sample data (`Load sample incidents` / `Remove sample data`):** The logged-in user operating RemedyTrace in Jira needs **Browse Projects**, **Create Issues**, **Link Issues**, **Transition Issues**, and **Delete Issues** permissions in the selected target Jira project.
+- **Atlassian Jira Cloud site:** Any Jira Cloud Software or Jira Service Management (JSM) site where you hold **Organization Administrator** privileges (required when installing the release candidate declaring Teamwork Graph `read:graph:*` scopes alongside Jira scopes; a **Jira Site Administrator** alone suffices only for `read:jira-work` and `write:jira-work` builds without `read:graph:*`).
+- **Administrator breakdown by capability:**
+  - **Jira Site Administrator (minimum):** Required to install an app declaring `read:jira-work` and `write:jira-work`. Also required under **Atlassian Administration → Apps → Sites → `<site>` → Connected apps** to opt in and enable the 4 read-only `rovo:mcp` tools for external MCP clients.
+  - **Organization Administrator (required for `feat/teamwork-graph` release candidate):** Required at install or major-version upgrade whenever any of the 5 `read:graph:*` Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) are declared. If declined or unavailable, core Jira REST matching, remediation, Global Page, and Issue Panel workflows continue working without Teamwork Graph.
+- **Project permissions for interactive testing (`Load sample incidents` / `Remove sample data` / escalations):** Because RemedyTrace executes every read and write strictly as the current user (`api.asUser()`), your Jira user needs **Browse Projects**, **Create Issues**, **Link Issues**, **Add Comments**, **Transition Issues**, and **Delete Issues** permissions in the target test project.
 
-## 2. Production Installation Link Status
+## 2. External Distribution & Public Installation Link Status
 
-- **Production installation link:** *Pending distribution configuration* (no shareable production installation URL has been published yet).
-- RemedyTrace must have distribution/sharing enabled in the Atlassian Developer Console (`Distribution -> Share with external sites` or Marketplace) before an external site administrator can install the production build via a shareable installation link. Until distribution settings are configured and verified, external site installation links remain pending and unpublished.
+- **Current status:** *Not yet shared externally — Pending production release promotion and Developer Console Distribution setup.* Do **not** assume a public installation link is active until the maintainer enables it after review.
+- **Can an external installation link be generated without publishing to Marketplace?**
+  - **Yes.** Atlassian Forge allows sharing an unlicensed app externally without a public Marketplace listing via **Developer Console → Distribution → Share with external sites (`Sharing`)**. Notice that:
+    - The target build must be deployed to **`production`** (`forge deploy -e production`).
+    - `manifest.yml` has no `licensing:` block (verified: `License: false`).
+    - The app ID must not already be submitted for a public Marketplace listing (public Marketplace submission disables direct console installation links for that app ID).
+- **Required Developer Console fields before enabling external sharing (`Sharing`):**
+  1. **Vendor / Developer Name:** e.g., `Jacob Jerry Arackal`
+  2. **Customer Support URL / Contact:** `jacobjerryarackal123@gmail.com` (or repository support page)
+  3. **Public Privacy Policy URL:** Public URL pointing to the updated [`PRIVACY.md`](../PRIVACY.md) once merged to the public default branch (must disclose all 7 manifest scopes, `create_escalation`, `rovo:skill`, `rovo:mcp`, and Teamwork Graph).
+  4. **Personal Data Declaration:** Declare that RemedyTrace accesses user/team/assignee fields on demand in Atlassian user context without storing copies in an app or external database.
+  5. *(Optional later for public Marketplace listing only)* Additional Marketplace assets: app icon, high-resolution screenshots, listing description/categories, EULA/terms URL, free pricing selection, and Atlassian Marketplace Partner Portal review.
 
-## 3. Installation Instructions (Fresh Jira Cloud Site)
+## 3. End-to-End Fresh-Site Judge Installation Sequence (10 Steps)
 
-Once a verified installation link is opened in your browser:
+Once the maintainer promotes the candidate build to `production` and shares the Developer Console installation link:
 
-1. Sign in as a **Jira Site Administrator** for your target test site.
-2. Open the installation URL and select your destination **Jira Cloud site** from the dropdown.
-3. Review the requested OAuth scopes:
-   - `read:jira-work` — search recent incidents, read issue descriptions/metadata, and inspect linked corrective actions using the current user's Jira permissions.
-   - `write:jira-work` — only used when you explicitly trigger and confirm Jira UI actions (**Notify owner** comment on an unfinished corrective action, **Create escalation issue**, or **Load sample incidents** / **Remove sample data**).
-   - **Connected Context branch (`feat/teamwork-graph` / Development `5.4.0+` only):** additionally declares 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`), which require **Organization Administrator** approval at installation time (`main` Production `v2.5.0` omits `read:graph:*` scopes).
-4. Click **Get app** / **Accept** to complete installation on your Jira Cloud site.
+1. **Install on a fresh Jira Cloud site:** Sign in as an **Organization Administrator** (or **Jira Site Administrator** if testing without Teamwork Graph), open the shared installation URL, select your target Jira Cloud site, review the 7 scopes (`read:jira-work`, `write:jira-work`, and the 5 `read:graph:*` scopes), and accept installation.
+2. **Initial user consent & empty-site verification:** Open Jira → **Apps → RemedyTrace**. Confirm **Live Jira** mode loads cleanly with the empty-site setup notice (`Not enough incident history in Jira yet to detect recurrence`), zero silent fallback to Demo Mode, and inspectable **Demo Mode** toggle (`DEMO DATA` banner).
+3. **Verify Teamwork Graph Organization Admin consent (`Connected Context`):** Open **Connected Context** (`/connected-context`) from the top navigation. Confirm queries (`jiraSpaceWorkItems`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserReportedJiraWorkItems`, `atlassianUserInTeams`, `atlassianTeamsBySpace`) load live site data—or, if Org Admin graph approval is absent, verify the actionable permission banner explains Organization Admin approval without breaking core Jira tabs.
+4. **Verify Rovo Availability & Agent Setup (if Rovo is enabled on your tenant):** Open **Ask Rovo** from Jira top navigation or an issue sidebar and confirm **RemedyTrace Assistant** (`remedytrace-assistant`, bundled with `remedytrace-triage-skill` Preview) appears. *(If Rovo is disabled on your Jira site/plan, skip directly to Step 6; core UI and matching work without Rovo.)*
+5. **Enable MCP Tools & OAuth 2.1 (optional external AI client test):** Have a Site/Org Admin open **Atlassian Administration** (`admin.atlassian.com`) → **Apps → Sites → `<your site>` → Connected apps → RemedyTrace** and explicitly enable the **4 read-only MCP tools** (`find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`), then connect MCP Inspector (`https://mcp.atlassian.com/forge/687cc33d-db4b-4248-87f0-9b91191d3b62`) via OAuth 2.1. *(Ensure you opened RemedyTrace inside Jira at least once first so `api.asUser()` user consent is recorded.)*
+6. **Load simulated sample dataset safely:** In **Overview** (Live Jira mode), select a clean test project, click **Load sample incidents**, review the confirmation modal specifying `25` `[DEMO]` incidents and `7` corrective actions labeled `remedytrace-demo`, and run all 5 resumable steps. Note the top **`SAMPLE DATA`** banner distinguishing sample issues from organic production outages.
+7. **Test incident matching & unfinished corrective actions:** Open **Overview**, **Incidents**, **Remediation**, and a recurring sample incident's **Jira Issue Panel** (e.g., checkout surge matching HikariPool starvation). Verify score, signal weights, `svc-*` label vs missing native `components` provenance disclosure, explicit `(simulated)` chronology labels, confirm-first **Add comment** / **Create escalation issue** modals, and persistent discovery/exclusion of any created escalation Task.
+8. **Explore Connected Context (`space` navigation):** From an Incident Detail page, click **Open in Connected Context** (`/connected-context?space=<PROJECT_KEY>`). Verify space-scoped work items (`first <= 25` pagination), personal team memberships (`atlassianUserInTeams`), and that `atlassianTeamsBySpace` returning `0` teams renders no fabricated `Space → Team` edge.
+9. **Test Rovo Assistant & MCP (`draft_escalation` & `create_escalation` safety):** Ask **RemedyTrace Assistant** about your recurring sample incident key (verifying `thresholds: 0.36 / 0.54`, key citations, and existing-escalation checks), run `draft_escalation` / unconfirmed `create_escalation (confirmed: false)` without writing to Jira, and optionally invoke all 4 read-only `GET` MCP tools in MCP Inspector (`create_escalation` remains excluded from MCP).
+10. **Clean up sample fixtures safely:** Click **Remove sample data** in the **`SAMPLE DATA`** banner (or **Overview** controls), confirm deletion of only `remedytrace-demo`-labeled issues, and confirm pre-existing Jira issues in your site remain completely untouched.
 
-## 4. First-Time Setup
+## 4. First-Time Setup Reference (Quick Check)
 
-1. Open your Jira Cloud site in a browser.
-2. In the top navigation bar, select **Apps → RemedyTrace** (opens the RemedyTrace `jira:globalPage` workspace).
-3. On a fresh Jira site with zero or fewer than 2 historical incidents, RemedyTrace loads **Live Jira** mode cleanly and explains why cross-incident matching requires at least 2 eligible incidents.
-4. No background configuration files, external database setup, or API keys are required.
+- **No external API keys or databases:** RemedyTrace installs directly inside Atlassian Forge (`nodejs24.x`) with zero configuration files, zero external API keys, and zero external data stores.
+- **Simulated vs. Live Jira clarity:** Live Jira never silently falls back to offline mock fixtures. Offline fixtures appear only when switching to **Demo Mode** (`DEMO DATA` banner), while loaded Jira sample records carry `remedytrace-demo`, `[DEMO]` Jira summary prefixes, and `(simulated)` chronology indicators.
 
 ## 5. Live Jira Mode vs. Demo Mode
 
@@ -210,3 +223,5 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 | **Issue shows `No strong match`** | Sparse description, missing component/service, or < 2 eligible incidents in Jira | Check the **Evaluated candidates** count shown on the panel/detail view, or load the sample dataset for cross-incident testing. |
 | **Issue panel shows `Not an incident`** | Jira issue is a standard `Task`/`Story`/`Bug` without the `incident` label | Add label `incident` or use an `Incident` issue type if the issue represents an operational incident. |
 | **Rovo reports `ISSUE_NOT_FOUND` (HTTP 404)** | Referenced key does not exist on this site or was deleted during cleanup | Verify the actual Jira issue key generated in your project rather than reusing keys from another site or deleted sample run. |
+| **Connected Context reports permission/scope error** | Site lacks Organization Administrator approval for the 5 `read:graph:*` scopes, or Teamwork Graph Preview returned `403` | Ask an **Organization Administrator** to approve the 5 `read:graph:*` scopes during installation/upgrade and click **Retry Teamwork Graph**. Core Overview, Incidents, Remediation, and Issue Panel continue working normally via Jira REST. |
+| **External MCP client cannot list or invoke tools** | Site/Org Admin has not enabled `rovo:mcp` tools in Connected apps, or user has not opened RemedyTrace inside Jira once to record `api.asUser()` consent | Have an admin enable all 4 `GET` tools under **Atlassian Administration → Connected apps → RemedyTrace**, open RemedyTrace once in Jira, then reconnect OAuth 2.1. |

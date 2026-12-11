@@ -43,6 +43,10 @@ describe('Phase 6 documentation parity across PRIVACY.md, JUDGE_TESTING.md, and 
       expect(docText).toContain('read:graph:*');
     }
     expect(judgeText).not.toContain('All Rovo actions only read Jira');
+    expect(judgeText).toContain('Not yet shared externally');
+    expect(judgeText).toContain('Organization Administrator');
+    expect(judgeText).toContain('Connected apps');
+    expect(judgeText).toContain('OAuth 2.1');
     expect(readmeText).not.toContain('Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only lookups');
     expect(readmeText).toContain('`create_escalation`');
     expect(privacyText).toContain('does not claim external security certifications');

@@ -82,7 +82,9 @@ export function RovoAssistantPage({ snapshot }: { snapshot: WorkspaceSnapshot })
             actions.&rdquo; Creating an escalation issue via{' '}
             <code className="font-mono">create_escalation</code> always requires explicit
             confirmation (<code className="font-mono">confirmed: true</code>) and checks existing
-            escalations first.
+            escalations first. If Ask Rovo is not enabled by your administrator or Jira plan,
+            Overview, Incidents, Remediation, Connected Context, and the Jira Issue Panel continue
+            working deterministically without Rovo.
           </p>
         </div>
       </section>
