@@ -431,31 +431,106 @@ export function OverviewPage({
               </div>
             )}
           </section>
-
-          {!snapshot.isDemoData && (
-            <section
-              aria-label="Jira sample data management"
-              className="flex flex-col gap-2.5 rounded-md border border-borderHairline bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="text-xs text-inkMuted">
-                <strong className="font-semibold text-ink">Jira sample data:</strong>{' '}
-                {snapshot.sampleDataCount > 0
-                  ? `${snapshot.sampleDataCount} labeled remedytrace-demo issues active.`
-                  : 'Create 25 sample incidents and 7 corrective actions in a selected project.'}
-              </div>
-              <SampleDataPickerControls
-                projects={projects}
-                selectedProjectKey={selectedProjectKey}
-                onSelectProject={onSelectProject}
-                onLoadSample={onLoadSample}
-                onRemoveSample={onRemoveSample}
-                sampleDataCount={snapshot.sampleDataCount}
-                loadingProjects={loadingProjects}
-                mutating={sampleMutating}
-              />
-            </section>
-          )}
         </>
+      )}
+
+      {/* Compact Judge Orientation & Data Boundary Guide */}
+      <section
+        aria-label="Workspace orientation and data boundaries"
+        data-testid="judge-orientation-card"
+        className="rounded-md border border-borderHairline bg-surface px-5 py-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderHairline pb-2.5">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-inkSubtle">
+            How RemedyTrace works · Quick orientation
+          </h2>
+          <Badge variant={snapshot.isDemoData ? 'warning' : 'neutral'}>
+            {snapshot.isDemoData ? 'Synthetic Demo Mode' : 'Live Jira REST + Teamwork Graph'}
+          </Badge>
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 text-xs text-inkMuted sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1">
+            <p className="font-semibold text-ink">1 · Deterministic triage</p>
+            <p className="leading-relaxed">
+              Matches active incidents against bounded Jira history (
+              <code className="font-mono">100</code> issues / <code className="font-mono">365d</code>
+              ) using multi-signal weights and explicit <code className="font-mono">svc-*</code> vs
+              component provenance.
+            </p>
+            <Link to="/incidents" className="inline-block font-medium text-accent hover:underline">
+              Explore Incidents →
+            </Link>
+          </div>
+          <div className="space-y-1">
+            <p className="font-semibold text-ink">2 · Remediation tracking</p>
+            <p className="leading-relaxed">
+              Inspects explicit Jira <code className="font-mono">issuelinks</code> and subtasks for
+              unfinished actions; comments & escalations require confirmation modals.
+            </p>
+            <Link to="/remediation" className="inline-block font-medium text-accent hover:underline">
+              View Remediation →
+            </Link>
+          </div>
+          <div className="space-y-1">
+            <p className="font-semibold text-ink">3 · Teamwork Graph context</p>
+            <p className="leading-relaxed">
+              Adds non-causal space, assigned/reported, and returned team context inside Incident
+              Detail and Connected Context (zero fabricated edges when empty).
+            </p>
+            <Link
+              to="/connected-context"
+              className="inline-block font-medium text-accent hover:underline"
+            >
+              Open Connected Context →
+            </Link>
+          </div>
+          <div className="space-y-1">
+            <p className="font-semibold text-ink">4 · Rovo, MCP & Benchmarks</p>
+            <p className="leading-relaxed">
+              Inspect 5 GET + 1 confirm-gated CREATE Rovo action, 4 read-only OAuth 2.1 MCP tools,
+              and separated synthetic regression/hold-out suites.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Link to="/rovo" className="font-medium text-accent hover:underline">
+                Assistant & MCP →
+              </Link>
+              <Link to="/evaluation" className="font-medium text-accent hover:underline">
+                Evaluation →
+              </Link>
+            </div>
+          </div>
+        </div>
+        <p className="mt-3 border-t border-borderHairline pt-2.5 text-xs text-inkSubtle">
+          Data boundary: <strong className="font-medium text-ink">Live Jira</strong> reads your
+          real workspace; <strong className="font-medium text-ink">Sample Data</strong> adds
+          labeled <code className="font-mono">remedytrace-demo</code> issues only after confirmation;{' '}
+          <strong className="font-medium text-ink">Demo Mode</strong> &{' '}
+          <strong className="font-medium text-ink">Evaluation</strong> remain isolated in memory.
+        </p>
+      </section>
+
+      {!snapshot.isDemoData && showcase && (
+        <section
+          aria-label="Jira sample data management"
+          className="flex flex-col gap-2.5 rounded-md border border-borderHairline bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="text-xs text-inkMuted">
+            <strong className="font-semibold text-ink">Jira sample data:</strong>{' '}
+            {snapshot.sampleDataCount > 0
+              ? `${snapshot.sampleDataCount} labeled remedytrace-demo issues active.`
+              : 'Create 25 sample incidents and 7 corrective actions in a selected project.'}
+          </div>
+          <SampleDataPickerControls
+            projects={projects}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={onSelectProject}
+            onLoadSample={onLoadSample}
+            onRemoveSample={onRemoveSample}
+            sampleDataCount={snapshot.sampleDataCount}
+            loadingProjects={loadingProjects}
+            mutating={sampleMutating}
+          />
+        </section>
       )}
     </div>
   );

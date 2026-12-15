@@ -12,10 +12,10 @@ Recurring outages often happen not because teams failed to write postmortem acti
 
 ## Main Features
 
-- **Focused Overview (`jira:globalPage`):** Leads with a 3-stage focal progression (**Current incident → Matched earlier incident → Linked corrective action** showing owner/`Unassigned`, status, days open, and weighted signals), backed by a compact list of remaining matches.
-- **Side-by-Side Comparison, Confirm-First Global Remediation & Evidence Highlighting:** Displays current and historical incidents side by side with shared evidence terms highlighted, raw score, feature weights, confirm-first **Notify owner** (Jira comment) and **Create escalation issue** modals, duplicate-escalation protection, Demo Mode read-only enforcement, and direct navigation to **Connected Context** (`/connected-context?space=...`).
+- **Focused Overview (`jira:globalPage`):** Leads with a 3-stage focal progression (**Current incident → Matched earlier incident → Linked corrective action** showing owner/`Unassigned`, status, days open, and weighted signals), backed by remaining matches and a compact **How RemedyTrace works** orientation card linking all surfaces and data boundaries.
+- **Side-by-Side Comparison, Confirm-First Global Remediation & Evidence Highlighting:** Displays current and historical incidents side by side with shared evidence terms highlighted, raw score, feature weights, confirm-first **Notify owner** (Jira comment) and **Create escalation issue** modals, duplicate-escalation protection, Demo Mode read-only enforcement, an **Incident Teamwork Graph context** card (kept separate from deterministic matching), and direct navigation to **Connected Context** (`/connected-context?space=...`).
 - **Unified Remediation View:** Combines corrective-action filtering (status, overdue, text search, service dropdown) with transparent sorting by **Recurrence evidence** (linked later matches), **Age open**, and **Status**, responsive across desktop, tablet, and mobile.
-- **Connected Context (`feat/teamwork-graph` — Development `5.7.0`):** Optional Teamwork Graph explorer (`jira:globalPage` `/connected-context?space=...`) executing strictly via `api.asUser().requestTeamworkGraph(...)` across curated queries (`jiraSpaceWorkItems`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserReportedJiraWorkItems`, `atlassianUserInTeams`, `atlassianTeamsBySpace`, `first <= 25` cursor pagination), featuring an interactive Relationship Explorer, node/team expansion, inline page-1 preservation + Retry on transient `403`/network failures, explicit separation from Jira REST incident matching, and zero fabricated `Space -> Team` edges when `atlassianTeamsBySpace` returns empty.
+- **Connected Context (Teamwork Graph):** Read-only Teamwork Graph explorer (`jira:globalPage` `/connected-context?space=...`, live on Production **`3.0.0`** and Development **`5.8.0`**) executing strictly via `api.asUser().requestTeamworkGraph(...)` across curated queries (`jiraSpaceWorkItems`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserReportedJiraWorkItems`, `atlassianUserInTeams`, `atlassianTeamsBySpace`, `first <= 25` cursor pagination), featuring an interactive Relationship Explorer, node/team expansion, inline page-1 preservation + Retry on transient `403`/network failures, explicit separation from Jira REST incident matching, and zero fabricated `Space -> Team` edges when `atlassianTeamsBySpace` returns empty. Phase 2 incident-level Teamwork Graph context on Incident Detail is currently on `main` and Development **`5.8.0`**, pending the next Production release.
 - **Native Jira Issue Panel (`jira:issuePanel`):** Built with Forge UI Kit (`@forge/react`), showing matched precedent, signal weights, days open on linked corrective actions, unfinished warnings, confirm-first **Add comment** and **Create escalation issue** actions (with persistent discovery of existing escalations), permission-denied / no-match states, and an **Open full view** deep link.
 - **Rovo Assistant (`rovo:agent`) & Skill (`rovo:skill`):** Exposes **5** strictly read-only (`actionVerb: GET`) actions (`get_foundation_status`, `find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`) plus **1** confirmation-gated `CREATE` action (`create_escalation`, requiring `confirmed: true` after explicit user review and duplicate prevention), orchestrated by `remedytrace-triage-skill` (`rovo:skill`, Preview) with structured lookup failure reporting (`ISSUE_NOT_FOUND`, `INVALID_ISSUE_KEY`, `PERMISSION_DENIED`).
 - **Atlassian Rovo MCP Server (`rovo:mcp`):** Declares `RemedyTrace MCP` (`app.rovo.tag: remtrace`) exposing **4** strictly read-only (`actionVerb: GET`) tools (`find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`), excluding `get_foundation_status` and all Jira write operations. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
@@ -44,7 +44,7 @@ flowchart TB
   subgraph JiraCloud["Atlassian Jira Cloud REST API v3 & Teamwork Graph"]
     READ["Search JQL, Issue/Link/Type Metadata, Issue Properties (read:jira-work)"]
     WRITE["Confirm-First Comments, Escalation Issues & Links, Sample Bulk Data (write:jira-work)"]
-    TWG["Teamwork Graph Preview GraphQL (api.asUser, 5 read:graph:* scopes on feat/teamwork-graph)"]
+    TWG["Teamwork Graph Preview GraphQL (api.asUser, 5 read:graph:* scopes — Prod 3.0.0 / main / Dev 5.8.0)"]
   end
 
   GP --> RES
@@ -62,8 +62,7 @@ flowchart TB
 
 ### Security & Permissions Guarantee
 - **Declared Forge Scopes (`manifest.yml`):**
-  - `main` / Production (`2.5.0`): strictly `read:jira-work` and `write:jira-work` (Jira Site Administrator consent).
-  - `feat/teamwork-graph` / Development (`5.7.0`): adds 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) via `api.asUser().requestTeamworkGraph(...)` (`write:graph:*` absent), which require **Organization Administrator** consent at installation or major-version upgrade.
+  - `read:jira-work` and `write:jira-work` (Jira REST v3 reads, confirm-first escalations/comments, and sample-data lifecycle), plus 5 read-only Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) via `api.asUser().requestTeamworkGraph(...)` (`write:graph:*` absent), which require **Organization Administrator** consent at installation or major-version upgrade (live on Production **`3.0.0`**, Development **`5.8.0`**, and `main`).
 - **Zero External Egress / External DB:** No `permissions.external` declarations, no `@forge/kvs` / `@forge/storage` database copies, and zero outbound external `fetch` calls.
 - **Confirmation-Gated Writes & Demo Isolation:** Live matching, Connected Context, `RemedyTrace MCP` (`rovo:mcp`, 4 `GET` tools), and the 5 `GET` actions on Rovo Assistant (`rovo:agent`) strictly perform read-only lookups via `api.asUser()`. Demo Mode is strictly read-only on both UI and client bridges. Posting comments, loading/removing `remedytrace-demo` sample records, and creating escalation issues require explicit confirmation—via UI confirmation modals (Global Page Incident Detail and Jira Issue Panel) or explicit `confirmed: true` on Rovo's Agent-only `create_escalation` (`CREATE`) action—with server-side validation and duplicate guards.
 
@@ -102,7 +101,7 @@ flowchart TB
 - Node.js 24.x (matching Forge `nodejs24.x` runtime) and npm
 - Atlassian Forge CLI (`npm install -g @forge/cli`, authenticated via `forge login`)
 - A Jira Cloud test site where you hold:
-  - **Organization Administrator** consent (required on `feat/teamwork-graph` / Development `5.7.0` at install or upgrade time for the five `read:graph:*` Teamwork Graph scopes; a **Jira Site Administrator** alone suffices only for `read:jira-work` + `write:jira-work`, such as Production `2.5.0`).
+  - **Organization Administrator** consent (required on Production **`3.0.0`**, Development **`5.8.0`**, and `main` at install or upgrade time for the five `read:graph:*` Teamwork Graph scopes; a **Jira Site Administrator** alone suffices only for builds omitting `read:graph:*`).
   - **Project Jira permissions** for interactive user workflows (`api.asUser()`): **Browse Projects** to read issues, plus **Create Issues**, **Link Issues**, **Add Comments**, **Transition Issues**, and **Delete Issues** in the target project if testing confirm-first escalation writes or **Load sample incidents** / **Remove sample data**.
 - **Optional Rovo & External MCP Setup (`rovo:mcp`, `rovo:skill` Preview):**
   - Rovo Agent (`remedytrace-assistant`) and `remedytrace-triage-skill` (`rovo:skill`, Preview) require Rovo to be enabled on your Jira Cloud tenant.
@@ -150,31 +149,43 @@ For fresh Jira Cloud site judge setup, see **[docs/JUDGE_TESTING.md](docs/JUDGE_
 
 ---
 
+## 5-Minute Judge Walkthrough
+
+1. **Confirm Data Boundary (`Overview`):** Fresh sites start strictly empty and read-only. Click **Preview demo data** for instant offline `DEMO DATA` exploration (zero Jira calls), or click **Load sample incidents** and confirm the 5-step modal to populate 25 `remedytrace-demo` incidents + 7 corrective actions into a chosen Jira project (`SAMPLE DATA` banner, cleanly removable anytime).
+2. **Trace a Repeat Incident (`Overview` → `Incidents`):** Open the top recurring match (`Current incident → Matched earlier incident → Linked corrective action`) to verify shared evidence highlights, feature weights, threshold bands (`0.36` Possible / `0.54` Strong), and overdue unfinished actions.
+3. **Inspect Confirm-First Writes & Graph Context (`Incident Detail`):** Review the separate **Incident Teamwork Graph context** card (direct vs project context; clearly isolated from similarity scoring), open **Notify owner** or **Create escalation issue** to inspect the exact Jira payload preview, and note duplicate-escalation prevention when an existing escalation already covers the incident pair.
+4. **Explore Connected Context & Ask Rovo (`Connected Context` + `Assistant`):** Navigate via **Inspect `<PROJECT>` in Connected Context** (`/connected-context?space=...`) to verify live work-item and team relationships, then open **Assistant** for ready-to-copy Rovo test prompts (`6` Agent actions vs `4` strictly read-only `GET` MCP tools + OAuth 2.1 `Connected apps` checklist).
+5. **Inspect Offline Benchmarks (`Evaluation`):** Compare deterministic matching against Okapi BM25 and Keyword Jaccard across both `remedytrace-synthetic-golden-v1` (25 items) and `remedytrace-adversarial-holdout-v1` (60 items: 24 historical pool / 36 hold-out cases) with explicit scope and limitation disclosures.
+
+---
+
 ## Evaluation Methodology & Limitations
 
-- **Benchmark Dataset:** `remedytrace-synthetic-golden-v1` — 25 curated synthetic incidents across 5 services containing **6 true repeat pairs**, **5 lookalike decoys** (shared service or generic terms with distinct root causes), and **4 negative edge cases** (sparse ticket, generic boilerplate, unrelated disk watermark, unrelated GraphQL error).
-- **Leakage Guard:** `toRuntimeIncident()` strips ground-truth labels and roles before executing either RemedyTrace (`2.0.0`) or the keyword Jaccard baseline (`baseline-keyword-jaccard-1.0.0`).
-- **Observed Synthetic Regression Results (`npm run eval`):**
+- **Suite 1 — Curated Synthetic Golden Benchmark (`remedytrace-synthetic-golden-v1`):** 25 curated synthetic incidents across 5 services containing **6 true repeat pairs**, **5 lookalike decoys** (shared service or generic terms with distinct root causes), and **4 negative edge cases**.
+- **Suite 2 — Independent Adversarial Hold-out Benchmark (`remedytrace-adversarial-holdout-v1`):** 60 author-created offline items completely disjoint from `remedytrace-synthetic-golden-v1` and sample fixtures (`24` historical candidate pool incidents across `6` services + `36` evaluation cases: `16` positive true matches across paraphrase, short-body, component-gap, and noise-heavy variants; `16` eligible-incident no-match cases including lookalike decoys; and `4` non-incident ticket types for eligibility-gate verification). Available on `main` and Development **`5.8.0`** (pending next Production promotion).
+- **Leakage Guard & Baselines:** `toRuntimeIncident()` strips ground-truth labels and roles before executing RemedyTrace (`2.0.0`), Okapi BM25 (`baseline-okapi-bm25-1.0.0`), or Keyword Jaccard (`baseline-keyword-jaccard-1.0.0`) against the exact same candidate pool.
+- **Observed Benchmark Results (`npm run eval`):**
 
-| Metric | Engine (`2.0.0`) | Keyword Baseline | Delta |
+| Benchmark / Metric | Engine (`2.0.0`) | Okapi BM25 | Keyword Jaccard |
 |---|---|---|---|
-| **Precision@1** (synthetic) | `100.0%` | `33.3%` | `+66.7pp` |
-| **Recall** (synthetic) | `100.0%` | `33.3%` | `+66.7pp` |
-| **False-Positive Rate** (synthetic) | `0.0%` | `0.0%` | `+0.0pp` |
-| **Top-1 Retrieval Accuracy** (synthetic) | `100.0%` | `33.3%` | `+66.7pp` |
-| **No-Match Accuracy** (synthetic) | `100.0%` | `100.0%` | `+0.0pp` |
-| **Decoy False Positives** (synthetic) | `0` | `0` | `0` |
+| **Golden v1 (`10` cases): Precision@1 / Recall** | `100.0%` | `83.3%` | `33.3%` |
+| **Golden v1: FPR / No-Match Accuracy / Decoy FPs** | `0.0%` / `100.0%` / `0` | `0.0%` / `100.0%` / `0` | `0.0%` / `100.0%` / `0` |
+| **Adversarial Hold-out (`36` cases): Precision@1 / Recall** | `56.3%` | `75.0%` | `62.5%` |
+| **Adversarial Hold-out: FPR / Decoy FPs** | `0.0%` / `0` | `0.7%` / `1` | `0.1%` / `0` |
+| **Adversarial Hold-out: Eligible No-Match / Non-Incident Gate** | `100.0%` / `100.0%` | `87.5%` / `0.0%` | `100.0%` / `75.0%` |
+
+  *Each matcher returns up to `5` ranked candidates (`MAX_RESULTS = 5`), while `Precision@1` scores only the top-ranked hit (`returned[0]`). `Precision@1` equals `Recall` numerically on both datasets because every positive case has `1` expected historical match and every retrieved true positive across all three matchers ranked `#1`. Note the precision-vs-recall trade-off honestly rather than assuming RemedyTrace leads on every metric: Okapi BM25 scores higher on raw hold-out positive recall (`75.0%` vs `56.3%` and Keyword Jaccard `62.5%`) because RemedyTrace misses unseen paraphrases below `0.36` and positive cases where stripped `components`/`svc-*` metadata removes its `0.20` service-overlap weight. In return, RemedyTrace enforces `0.0%` false positives (`0` decoy FPs, `100.0%` eligible-incident no-match accuracy vs BM25 `87.5%` / `1` decoy FP) plus an explicit Jira issue-type eligibility gate (`classifyIncidentEligibility` — `100.0%` Non-Incident Gate against ungated Okapi BM25 `0.0%` and Keyword Jaccard `75.0%` lexical baselines).*
 
 - **Evaluation Limitations:**
-  - **Hold-out evaluation status:** **Pending.** No separate real-world or uncurated hold-out dataset exists yet; the metrics above measure regression stability on curated synthetic fixtures rather than production generalization.
+  - **Offline synthetic benchmarks only:** Both `remedytrace-synthetic-golden-v1` and `remedytrace-adversarial-holdout-v1` are offline synthetic datasets authored in this repository rather than an uncurated external customer incident corpus.
   - **Bounded Jira window:** Live site searches are capped at 100 historical issues (`4 × 25`) over the last 365 days.
 
 ---
 
-## Teamwork Graph Scope & Bonus Trade-Off Note
+## Release Status & Teamwork Graph Graceful Fallback
 
-- **Branch / Environment Scope Split:** On `feat/teamwork-graph` (Development **`5.7.0`**, see [docs/TEAMWORK_GRAPH_FEASIBILITY.md](docs/TEAMWORK_GRAPH_FEASIBILITY.md)), RemedyTrace retains Teamwork Graph (`requestTeamworkGraph` + Connected Context with the five `read:graph:*` scopes requiring **Organization Administrator** consent), confirmation-gated `create_escalation` (`rovo:agent`), `remedytrace-triage-skill` (`rovo:skill` Preview), and the 4-tool read-only `RemedyTrace MCP` (`rovo:mcp` Preview). Existing Production (`main`, **`2.5.0`**) remains at the pre-promotion baseline (`read:jira-work` and `write:jira-work` only) until promoted.
-- **Zero Substitution:** Even on `feat/teamwork-graph`, deterministic Jira REST v3 matching, Rovo actions, and MCP tools do not depend on Teamwork Graph and remain fully operational if Teamwork Graph scopes are ungranted or unavailable.
+- **Deployed Production (`v3.0.0`, Major Version `3`) vs `main` / Development (`5.8.0`):** Production **`v3.0.0`** includes the Jira Global Page, Issue Panel, Connected Context (`read:graph:*`), Rovo Agent (`6` actions), `remedytrace-triage-skill`, and `RemedyTrace MCP` (`4` GET tools). Branch `main` (and Development **`5.8.0`**) adds the Independent Adversarial Hold-out Benchmark (`Evaluation`), Incident Detail **Teamwork Graph context** card, and Phase 3 judge onboarding updates ahead of the next Production release.
+- **Zero Substitution:** Deterministic Jira REST v3 matching, Rovo actions, and MCP tools do not depend on Teamwork Graph and remain fully operational if Teamwork Graph scopes are ungranted or unavailable.
 
 ---
 

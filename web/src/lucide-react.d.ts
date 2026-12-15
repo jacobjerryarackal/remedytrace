@@ -17,10 +17,12 @@ declare module 'lucide-react' {
   export const ArrowRight: LucideIcon;
   export const ArrowUpRight: LucideIcon;
   export const Bot: LucideIcon;
+  export const Check: LucideIcon;
   export const CheckCircle2: LucideIcon;
   export const CheckSquare: LucideIcon;
   export const ChevronRight: LucideIcon;
   export const Clock: LucideIcon;
+  export const Copy: LucideIcon;
   export const Database: LucideIcon;
   export const FlaskConical: LucideIcon;
   export const FolderKanban: LucideIcon;

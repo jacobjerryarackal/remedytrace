@@ -1,7 +1,7 @@
 # Privacy Policy for RemedyTrace
 
 - **Effective Date:** December 6, 2026
-- **Last Updated:** December 10, 2026
+- **Last Updated:** December 15, 2026
 - **Product:** RemedyTrace (Atlassian Forge App for Jira Cloud)
 - **Developer / Data Controller Contact:** Jacob Jerry Arackal (Independent Developer)
 - **Support & Privacy Contact:** [jacobjerryarackal123@gmail.com](mailto:jacobjerryarackal123@gmail.com)
@@ -41,8 +41,8 @@ For questions about this Privacy Policy, data handling, or privacy requests, ple
 - **Existing comments (on confirm-first comment checks):** Plain-text comment bodies fetched via `GET /rest/api/3/issue/{key}/comment` strictly when checking duplicate RemedyTrace escalation comments before posting a confirmed comment.
 - **Sample-data management metadata (only when confirmed by a user):** Project list metadata and Jira issues carrying the `remedytrace-demo` label when running the optional sample-data loader or cleanup workflow.
 
-### Atlassian Teamwork Graph Data (Connected Context Tab)
-When a user opens **Connected Context**, RemedyTrace calls `api.asUser().requestTeamworkGraph(...)` with curated read-only GraphQL queries (`first <= 25` per page with optional `$after` cursor pagination):
+### Atlassian Teamwork Graph Data (Connected Context & Incident Context)
+When a user opens **Connected Context** or inspects an incident in **Incident Detail**, RemedyTrace calls `api.asUser().requestTeamworkGraph(...)` with curated read-only GraphQL queries (`first <= 25` per page with optional `$after` cursor pagination):
 - **`jiraSpaceWorkItems` (`remedytrace_jiraSpaceWorkItems`):** Retrieves Jira work-item nodes in the selected Jira space (`id`, `issueId`, `key`, `summary`, `status`, `issueType`, `webUrl`, `createdAt`, `dueAt`).
 - **`atlassianTeamsBySpace` (`remedytrace_atlassianTeamsBySpace`):** Checks Atlassian teams linked to the selected Jira space (`id`, `displayName`, `description`, `profileUrl`, `organizationId`).
 - **`atlassianUserInTeams` (`remedytrace_atlassianUserInTeams`):** Retrieves the invoking user's Atlassian team memberships (`id`, `displayName`, `description`, `profileUrl`, `organizationId`).
@@ -102,7 +102,7 @@ RemedyTrace processes retrieved Jira and Teamwork Graph data solely to deliver r
 **Distinction between Jira-stored data and RemedyTrace storage:**
 
 - **No RemedyTrace database or Forge persistent storage:** Code inspection confirms that RemedyTrace declares zero `@forge/kvs`, `@forge/storage`, or `@forge/sql` dependencies and stores **no** Jira issues, Teamwork Graph responses, user records, or match histories in an app database or external database.
-- **No browser persistence:** Code inspection confirms that RemedyTrace does not use `localStorage`, `sessionStorage`, `indexedDB`, or tracking cookies. UI state stays in active browser tab memory and clears on page reload or unmount.
+- **No browser persistence:** Code inspection confirms that RemedyTrace does not use `localStorage`, `sessionStorage`, `indexedDB`, or tracking cookies. UI state (including a transient in-memory cache of the most recent Connected Context response per Jira space so Incident Detail and Connected Context share data without extra Teamwork Graph calls) stays in active browser tab memory and clears on page reload or unmount.
 - **Transient request-scoped memory caching:** During a single Forge backend invocation, `createAsUserJiraDataSource` maintains a request-local in-memory `Map` (`issueCache` and `issueTypesCache`) to avoid duplicate Jira API requests within that invocation. This memory cache is discarded when the invocation finishes and is never shared across users or sites.
 - **Data written back to Jira stays in Jira:** Comments, escalation issues, issue links, issue properties (`remedytrace.escalation`), and `remedytrace-demo` fixtures created after explicit user confirmation reside in your Jira Cloud instance and follow your organization's Jira retention policies.
 - **Atlassian Forge operational logs:** Backend resolvers and Rovo actions emit structured diagnostic logs (`console.info`, `console.warn`, `console.error`) inside Atlassian Forge logging infrastructure. These logs include extension types, Jira issue keys, project keys, summary/item counts, analysis/escalation statuses, boolean confirmation/duplicate flags (`confirmedProvided`, `created`, `duplicatePrevented`, `hasThresholds`), and sanitized error messages (`sanitizeTeamworkGraphDiagnosticMessage` redacts Bearer tokens, email patterns, and cursor/token query values, caps length at 200 characters, and logs only boolean `hasAfterCursor` instead of cursor strings). RemedyTrace does not log full issue descriptions, user emails, or personal credentials. Forge log retention is managed by Atlassian under Forge platform log retention policies *(exact current Forge log retention duration should be confirmed with Atlassian documentation or Developer Console settings; see Open Operational Items below)*.
@@ -133,7 +133,7 @@ RemedyTrace applies the following technical safeguards verified in the codebase:
 
 ## 10. User Permissions and Access Controls
 
-- Installing or upgrading RemedyTrace with `read:graph:*` scopes requires an **Organization Administrator**; installations omitting Teamwork Graph scopes (such as `production` `v2.5.0` on `main`) require a **Jira Site Administrator**.
+- Installing or upgrading RemedyTrace with `read:graph:*` scopes (such as Production **`3.0.0`**, Development **`5.8.0`**, and `main`) requires an **Organization Administrator**; installations omitting Teamwork Graph scopes require only a **Jira Site Administrator**.
 - All Jira queries, Teamwork Graph queries, and Jira writes honor Jira Cloud project permissions, issue-level security schemes, Atlassian team visibility rules, and workflow restrictions via `api.asUser()`.
 - When a user lacks permission to view a linked issue, modify a Jira issue, or query Teamwork Graph (`HTTP 401`/`403`/`404` or `permission-or-scope-unavailable`), RemedyTrace surfaces explicit permission notices rather than bypassing access controls or fabricating data.
 - Rovo MCP external exposure is controlled per site by your Atlassian Site/Organization Administrator (**Atlassian Administration → Apps → Sites → `<site>` → Connected apps**) and per user via Atlassian OAuth 2.1 consent.
