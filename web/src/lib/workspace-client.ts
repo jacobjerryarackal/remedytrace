@@ -2,7 +2,10 @@ import {
   buildDemoWorkspaceSnapshot,
   createDemoReadDataSource,
 } from '@core/demo-workspace';
-import { runIncidentIntelligenceEvaluation } from '@core/incident-intelligence';
+import {
+  runAdversarialHoldoutEvaluation,
+  runIncidentIntelligenceEvaluation,
+} from '@core/incident-intelligence';
 import {
   ROVO_AGENT_CAPABILITIES,
   type WorkspaceMode,
@@ -154,6 +157,7 @@ function createStandaloneEmptyLiveSnapshot(): WorkspaceSnapshot {
     errorNotice: null,
     rovoCapabilities: ROVO_AGENT_CAPABILITIES,
     evaluation: runIncidentIntelligenceEvaluation(),
+    holdoutEvaluation: runAdversarialHoldoutEvaluation(),
   };
 }
 

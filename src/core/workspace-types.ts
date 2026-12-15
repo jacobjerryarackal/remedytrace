@@ -1,5 +1,8 @@
 import type { DiscoveredCorrectiveAction } from './corrective-actions';
-import type { EvaluationResult } from './incident-intelligence';
+import type {
+  AdversarialHoldoutEvaluationResult,
+  EvaluationResult,
+} from './incident-intelligence';
 import type { LiveIssueAnalysis } from './live-incident-service';
 
 export type WorkspaceMode = 'live' | 'demo';
@@ -94,6 +97,7 @@ export interface WorkspaceSnapshot {
     mcpServer: WorkspaceRovoMcpSpec;
   };
   evaluation: EvaluationResult;
+  holdoutEvaluation?: AdversarialHoldoutEvaluationResult;
 }
 
 export interface WorkspaceResponse {

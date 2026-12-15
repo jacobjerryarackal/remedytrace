@@ -6,7 +6,8 @@ const path = require('node:path');
 const ts = require('typescript');
 
 const repoRoot = path.resolve(__dirname, '..');
-const engineDir = path.join(repoRoot, 'src', 'core', 'incident-intelligence');
+const coreDir = path.join(repoRoot, 'src', 'core');
+const engineDir = path.join(coreDir, 'incident-intelligence');
 
 const originalResolveFilename = Module._resolveFilename;
 const originalTsExtension = require.extensions['.ts'];
@@ -28,7 +29,7 @@ require.extensions['.ts'] = function compileTs(mod, filename) {
 Module._resolveFilename = function resolveTsFirst(request, parent, isMain, options) {
   if (
     parent &&
-    parent.filename.startsWith(engineDir) &&
+    parent.filename.startsWith(coreDir) &&
     (request.startsWith('./') || request.startsWith('../')) &&
     !path.extname(request)
   ) {
@@ -42,16 +43,19 @@ Module._resolveFilename = function resolveTsFirst(request, parent, isMain, optio
 
 try {
   const {
+    formatAdversarialHoldoutSummary,
     formatEvaluationSummary,
+    runAdversarialHoldoutEvaluation,
     runIncidentIntelligenceEvaluation,
   } = require(path.join(engineDir, 'evaluator.ts'));
 
-  const result = runIncidentIntelligenceEvaluation();
+  const golden = runIncidentIntelligenceEvaluation();
+  const holdout = runAdversarialHoldoutEvaluation();
 
   if (process.argv.includes('--json')) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ golden, holdout }, null, 2)}\n`);
   } else {
-    process.stdout.write(`${formatEvaluationSummary(result)}\n`);
+    process.stdout.write(`${formatEvaluationSummary(golden)}\n\n${formatAdversarialHoldoutSummary(holdout)}\n`);
   }
 } finally {
   Module._resolveFilename = originalResolveFilename;

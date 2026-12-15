@@ -15,6 +15,7 @@ import {
   DEFAULT_MATCHING_CONFIG,
   findSimilarIncidents,
   mapJiraIssueToIncident,
+  runAdversarialHoldoutEvaluation,
   runIncidentIntelligenceEvaluation,
   type Incident,
   type MatchingConfig,
@@ -379,5 +380,6 @@ export async function buildLiveWorkspaceSnapshot(options: {
     errorNotice: null,
     rovoCapabilities: ROVO_AGENT_CAPABILITIES,
     evaluation: runIncidentIntelligenceEvaluation(),
+    holdoutEvaluation: runAdversarialHoldoutEvaluation(),
   };
 }

@@ -5,4 +5,5 @@ export * from './matcher';
 export * from './jira-adapter';
 export * from './baseline';
 export * from './dataset';
+export * from './holdout-dataset';
 export * from './evaluator';

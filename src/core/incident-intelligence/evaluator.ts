@@ -1,4 +1,10 @@
-import { findSimilarIncidentsBaseline, KEYWORD_BASELINE_VERSION } from './baseline';
+import {
+  BM25_BASELINE_VERSION,
+  findSimilarIncidentsBaseline,
+  findSimilarIncidentsBm25Baseline,
+  KEYWORD_BASELINE_VERSION,
+} from './baseline';
+import { classifyIncidentEligibility } from '../incident-eligibility';
 import { INCIDENT_ENGINE_VERSION } from './config';
 import {
   EVALUATION_CASES,
@@ -7,8 +13,22 @@ import {
   toRuntimeIncident,
   TRUE_REPEAT_RELATIONSHIPS,
 } from './dataset';
+import {
+  ADVERSARIAL_HOLDOUT_CASES,
+  ADVERSARIAL_HOLDOUT_DATASET_NAME,
+  ADVERSARIAL_HOLDOUT_FIXTURES,
+  ADVERSARIAL_TRUE_RELATIONSHIPS,
+  toRuntimeHoldoutIncident,
+  type HoldoutIncidentFixture,
+} from './holdout-dataset';
 import { findSimilarIncidents } from './matcher';
 import type {
+  AdversarialCaseComparison,
+  AdversarialCategory,
+  AdversarialCategoryMetrics,
+  AdversarialEligibilitySplit,
+  AdversarialHoldoutCase,
+  AdversarialHoldoutEvaluationResult,
   DatasetIncidentFixture,
   EvaluationCase,
   EvaluationCaseOutcome,
@@ -176,9 +196,69 @@ function computeMetrics(
   };
 }
 
+function computeComparisonDelta(
+  primary: RetrievalMetrics,
+  reference: RetrievalMetrics,
+): EvaluationComparisonDelta {
+  return {
+    precisionAt1Delta: round4(primary.precisionAt1 - reference.precisionAt1),
+    recallDelta: round4(primary.recall - reference.recall),
+    falsePositiveRateDelta: round4(primary.falsePositiveRate - reference.falsePositiveRate),
+    top1AccuracyDelta: round4(primary.top1RetrievalAccuracy - reference.top1RetrievalAccuracy),
+    top2AccuracyDelta: round4(primary.top2RetrievalAccuracy - reference.top2RetrievalAccuracy),
+    noMatchAccuracyDelta:
+      primary.noMatchAccuracy !== null && reference.noMatchAccuracy !== null
+        ? round4(primary.noMatchAccuracy - reference.noMatchAccuracy)
+        : null,
+    decoyFalsePositiveDelta:
+      primary.decoyFalsePositiveCount - reference.decoyFalsePositiveCount,
+  };
+}
+
+/**
+ * Production-faithful eligibility + deterministic matching wrapper.
+ * Rejects non-incident Jira issue types and corrective-action tasks via classifyIncidentEligibility
+ * before invoking findSimilarIncidents without altering production weights or thresholds.
+ */
+export function evaluateRemedyTracePipeline(
+  current: Incident,
+  historicalCandidates: readonly Incident[],
+): MatchQueryResponse {
+  const eligibility = classifyIncidentEligibility({
+    key: current.key,
+    issueType: current.issueType,
+    labels: current.labels,
+    projectKey: current.project?.key ?? null,
+  });
+
+  if (!eligibility.eligible) {
+    return {
+      currentIncidentKey: current.key,
+      algorithmVersion: INCIDENT_ENGINE_VERSION,
+      evaluatedCandidateCount: 0,
+      excludedSelf: false,
+      hasMatch: false,
+      matches: [],
+      noMatchReason: eligibility.reason,
+    };
+  }
+
+  const eligibleCandidates = historicalCandidates.filter(
+    (candidate) =>
+      classifyIncidentEligibility({
+        key: candidate.key,
+        issueType: candidate.issueType,
+        labels: candidate.labels,
+        projectKey: candidate.project?.key ?? null,
+      }).eligible,
+  );
+
+  return findSimilarIncidents(current, eligibleCandidates);
+}
+
 /**
  * Executes a reproducible evaluation comparing the RemedyTrace Incident Intelligence Engine
- * against the keyword-overlap baseline over the synthetic golden dataset.
+ * against both the keyword-overlap baseline and the Okapi BM25 lexical baseline over the synthetic golden dataset.
  */
 export function runIncidentIntelligenceEvaluation(
   fixtures: readonly DatasetIncidentFixture[] = GOLDEN_DATASET_FIXTURES,
@@ -186,6 +266,8 @@ export function runIncidentIntelligenceEvaluation(
   engineMatcher: IncidentMatcherFn = (current, candidates) => findSimilarIncidents(current, candidates),
   baselineMatcher: IncidentMatcherFn = (current, candidates) =>
     findSimilarIncidentsBaseline(current, candidates),
+  bm25Matcher: IncidentMatcherFn = (current, candidates) =>
+    findSimilarIncidentsBm25Baseline(current, candidates),
 ): EvaluationResult {
   const runtimeIncidentsByKey = new Map<string, Incident>();
   for (const fixture of fixtures) {
@@ -198,29 +280,16 @@ export function runIncidentIntelligenceEvaluation(
   const baselineEvaluated = cases.map((evalCase) =>
     evaluateCase(evalCase, runtimeIncidentsByKey, baselineMatcher),
   );
+  const bm25Evaluated = cases.map((evalCase) =>
+    evaluateCase(evalCase, runtimeIncidentsByKey, bm25Matcher),
+  );
 
   const engineMetrics = computeMetrics(engineEvaluated);
   const baselineMetrics = computeMetrics(baselineEvaluated);
+  const bm25BaselineMetrics = computeMetrics(bm25Evaluated);
 
-  const comparison: EvaluationComparisonDelta = {
-    precisionAt1Delta: round4(engineMetrics.precisionAt1 - baselineMetrics.precisionAt1),
-    recallDelta: round4(engineMetrics.recall - baselineMetrics.recall),
-    falsePositiveRateDelta: round4(
-      engineMetrics.falsePositiveRate - baselineMetrics.falsePositiveRate,
-    ),
-    top1AccuracyDelta: round4(
-      engineMetrics.top1RetrievalAccuracy - baselineMetrics.top1RetrievalAccuracy,
-    ),
-    top2AccuracyDelta: round4(
-      engineMetrics.top2RetrievalAccuracy - baselineMetrics.top2RetrievalAccuracy,
-    ),
-    noMatchAccuracyDelta:
-      engineMetrics.noMatchAccuracy !== null && baselineMetrics.noMatchAccuracy !== null
-        ? round4(engineMetrics.noMatchAccuracy - baselineMetrics.noMatchAccuracy)
-        : null,
-    decoyFalsePositiveDelta:
-      engineMetrics.decoyFalsePositiveCount - baselineMetrics.decoyFalsePositiveCount,
-  };
+  const comparison = computeComparisonDelta(engineMetrics, baselineMetrics);
+  const bm25Comparison = computeComparisonDelta(engineMetrics, bm25BaselineMetrics);
 
   return {
     datasetName: GOLDEN_DATASET_NAME,
@@ -229,13 +298,237 @@ export function runIncidentIntelligenceEvaluation(
     decoyCount: fixtures.filter((f) => f.fixtureRole === 'lookalike-decoy').length,
     algorithmVersion: INCIDENT_ENGINE_VERSION,
     baselineVersion: KEYWORD_BASELINE_VERSION,
+    bm25BaselineVersion: BM25_BASELINE_VERSION,
     metricDefinitions: METRIC_DEFINITIONS,
     engineMetrics,
     baselineMetrics,
+    bm25BaselineMetrics,
     comparison,
+    bm25Comparison,
     caseOutcomes: engineEvaluated.map((e) => e.outcome),
     baselineCaseOutcomes: baselineEvaluated.map((e) => e.outcome),
+    bm25BaselineCaseOutcomes: bm25Evaluated.map((e) => e.outcome),
   };
+}
+
+const ADVERSARIAL_CATEGORY_ORDER: readonly AdversarialCategory[] = [
+  'semantic-paraphrase',
+  'vocabulary-variation',
+  'missing-metadata',
+  'cross-service-false-friend',
+  'same-service-unrelated',
+  'sparse-description',
+  'non-incident',
+  'novel-incident',
+];
+
+function isExactCasePass(outcome: EvaluationCaseOutcome): boolean {
+  if (outcome.expectedNoMatch) {
+    return outcome.returnedKeys.length === 0;
+  }
+  return outcome.top1Hit && outcome.falseNegatives.length === 0;
+}
+
+/**
+ * Evaluates the unmodified RemedyTrace pipeline against Okapi BM25 and Keyword Jaccard baselines
+ * over the independent adversarial hold-out suite (remedytrace-adversarial-holdout-v1).
+ */
+export function runAdversarialHoldoutEvaluation(
+  fixtures: readonly HoldoutIncidentFixture[] = ADVERSARIAL_HOLDOUT_FIXTURES,
+  cases: readonly AdversarialHoldoutCase[] = ADVERSARIAL_HOLDOUT_CASES,
+  engineMatcher: IncidentMatcherFn = evaluateRemedyTracePipeline,
+  bm25Matcher: IncidentMatcherFn = findSimilarIncidentsBm25Baseline,
+  jaccardMatcher: IncidentMatcherFn = findSimilarIncidentsBaseline,
+): AdversarialHoldoutEvaluationResult {
+  const runtimeByKey = new Map<string, Incident>();
+  for (const fixture of fixtures) {
+    runtimeByKey.set(fixture.incident.key, toRuntimeHoldoutIncident(fixture));
+  }
+
+  const remedyEvaluated = cases.map((evalCase) => ({
+    evalCase,
+    ...evaluateCase(evalCase, runtimeByKey, engineMatcher),
+  }));
+  const bm25Evaluated = cases.map((evalCase) => ({
+    evalCase,
+    ...evaluateCase(evalCase, runtimeByKey, bm25Matcher),
+  }));
+  const jaccardEvaluated = cases.map((evalCase) => ({
+    evalCase,
+    ...evaluateCase(evalCase, runtimeByKey, jaccardMatcher),
+  }));
+
+  const remedyTraceMetrics = computeMetrics(remedyEvaluated);
+  const bm25Metrics = computeMetrics(bm25Evaluated);
+  const jaccardMetrics = computeMetrics(jaccardEvaluated);
+
+  const eligibleNegIndices = cases
+    .map((c, idx) => (c.expectedNoMatch && c.category !== 'non-incident' ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const nonIncidentIndices = cases
+    .map((c, idx) => (c.expectedNoMatch && c.category === 'non-incident' ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  const countNoMatchCorrect = (
+    slice: ReadonlyArray<{ outcome: EvaluationCaseOutcome }>,
+  ): number | null => {
+    if (slice.length === 0) return null;
+    const correct = slice.filter((e) => e.outcome.noMatchCorrect === true).length;
+    return round4(correct / slice.length);
+  };
+
+  const eligibilitySplit: AdversarialEligibilitySplit = {
+    eligibleIncidentNegativeCount: eligibleNegIndices.length,
+    nonIncidentNegativeCount: nonIncidentIndices.length,
+    remedyTraceEligibleNoMatchAccuracy: countNoMatchCorrect(
+      eligibleNegIndices.map((idx) => remedyEvaluated[idx]),
+    ),
+    bm25EligibleNoMatchAccuracy: countNoMatchCorrect(
+      eligibleNegIndices.map((idx) => bm25Evaluated[idx]),
+    ),
+    jaccardEligibleNoMatchAccuracy: countNoMatchCorrect(
+      eligibleNegIndices.map((idx) => jaccardEvaluated[idx]),
+    ),
+    remedyTraceNonIncidentRejectionAccuracy: countNoMatchCorrect(
+      nonIncidentIndices.map((idx) => remedyEvaluated[idx]),
+    ),
+    bm25NonIncidentRejectionAccuracy: countNoMatchCorrect(
+      nonIncidentIndices.map((idx) => bm25Evaluated[idx]),
+    ),
+    jaccardNonIncidentRejectionAccuracy: countNoMatchCorrect(
+      nonIncidentIndices.map((idx) => jaccardEvaluated[idx]),
+    ),
+  };
+
+  const categoryBreakdown: AdversarialCategoryMetrics[] = ADVERSARIAL_CATEGORY_ORDER.map(
+    (category) => {
+      const idxList = cases
+        .map((c, idx) => (c.category === category ? idx : -1))
+        .filter((idx) => idx >= 0);
+
+      const remSlice = idxList.map((idx) => remedyEvaluated[idx]);
+      const bm25Slice = idxList.map((idx) => bm25Evaluated[idx]);
+      const jacSlice = idxList.map((idx) => jaccardEvaluated[idx]);
+
+      const remMetrics = computeMetrics(remSlice);
+      const bmMetrics = computeMetrics(bm25Slice);
+      const jaMetrics = computeMetrics(jacSlice);
+
+      const hasPositive = remMetrics.positiveCaseCount > 0;
+      const hasNegative = remMetrics.negativeCaseCount > 0;
+
+      return {
+        category,
+        totalCases: idxList.length,
+        positiveCases: remMetrics.positiveCaseCount,
+        negativeCases: remMetrics.negativeCaseCount,
+        remedyTracePrecisionAt1: hasPositive ? remMetrics.precisionAt1 : null,
+        remedyTraceRecall: hasPositive ? remMetrics.recall : null,
+        remedyTraceNoMatchAccuracy: hasNegative ? remMetrics.noMatchAccuracy : null,
+        bm25PrecisionAt1: hasPositive ? bmMetrics.precisionAt1 : null,
+        bm25Recall: hasPositive ? bmMetrics.recall : null,
+        bm25NoMatchAccuracy: hasNegative ? bmMetrics.noMatchAccuracy : null,
+        jaccardPrecisionAt1: hasPositive ? jaMetrics.precisionAt1 : null,
+        jaccardRecall: hasPositive ? jaMetrics.recall : null,
+        jaccardNoMatchAccuracy: hasNegative ? jaMetrics.noMatchAccuracy : null,
+      };
+    },
+  );
+
+  const caseComparisons: AdversarialCaseComparison[] = cases.map((evalCase, idx) => {
+    const remOutcome = remedyEvaluated[idx].outcome;
+    const bmOutcome = bm25Evaluated[idx].outcome;
+    const jacOutcome = jaccardEvaluated[idx].outcome;
+
+    const remedyTracePassed = isExactCasePass(remOutcome);
+    const bm25Passed = isExactCasePass(bmOutcome);
+    const jaccardPassed = isExactCasePass(jacOutcome);
+
+    const baselineOutperformedRemedyTrace =
+      (!remedyTracePassed && (bm25Passed || jaccardPassed)) ||
+      (!evalCase.expectedNoMatch &&
+        !remOutcome.top1Hit &&
+        (bmOutcome.top1Hit || jacOutcome.top1Hit));
+
+    return {
+      caseId: evalCase.caseId,
+      category: evalCase.category,
+      queryIncidentKey: evalCase.queryIncidentKey,
+      expectedMatchKeys: [...evalCase.expectedMatchKeys],
+      expectedNoMatch: evalCase.expectedNoMatch,
+      inclusionRationale: evalCase.inclusionRationale,
+      remedyTraceReturned: remOutcome.returnedTiers,
+      remedyTracePassed,
+      bm25Returned: bmOutcome.returnedTiers,
+      bm25Passed,
+      jaccardReturned: jacOutcome.returnedTiers,
+      jaccardPassed,
+      baselineOutperformedRemedyTrace,
+    };
+  });
+
+  const errorExamples = caseComparisons.filter((c) => !c.remedyTracePassed);
+  const baselineOutperformedExamples = caseComparisons.filter(
+    (c) => c.baselineOutperformedRemedyTrace,
+  );
+
+  const historicalPoolCount = fixtures.filter(
+    (f) => f.adversarialCategory === 'historical-origin' || f.adversarialCategory === 'historical-decoy',
+  ).length;
+
+  return {
+    datasetName: ADVERSARIAL_HOLDOUT_DATASET_NAME,
+    fixtureCount: fixtures.length,
+    historicalPoolCount,
+    caseCount: cases.length,
+    positiveCaseCount: remedyTraceMetrics.positiveCaseCount,
+    negativeCaseCount: remedyTraceMetrics.negativeCaseCount,
+    trueRepeatPairCount: ADVERSARIAL_TRUE_RELATIONSHIPS.length,
+    decoyCount: fixtures.filter((f) => f.fixtureRole === 'lookalike-decoy').length,
+    algorithmVersion: INCIDENT_ENGINE_VERSION,
+    bm25BaselineVersion: BM25_BASELINE_VERSION,
+    jaccardBaselineVersion: KEYWORD_BASELINE_VERSION,
+    limitationsNotice:
+      'Author-created offline synthetic adversarial hold-out suite separately constructed from GOLDEN_DATASET_FIXTURES and Jira sample fixtures (not externally collected production logs). Exposes failure modes on unseen paraphrases, stripped metadata, and false friends without altering production weights.',
+    metricDefinitions: METRIC_DEFINITIONS,
+    remedyTraceMetrics,
+    bm25Metrics,
+    jaccardMetrics,
+    eligibilitySplit,
+    remedyTraceVsBm25: computeComparisonDelta(remedyTraceMetrics, bm25Metrics),
+    remedyTraceVsJaccard: computeComparisonDelta(remedyTraceMetrics, jaccardMetrics),
+    categoryBreakdown,
+    caseComparisons,
+    errorExamples,
+    baselineOutperformedExamples,
+  };
+}
+
+export function formatAdversarialHoldoutSummary(
+  result: AdversarialHoldoutEvaluationResult,
+): string {
+  const pct = (value: number | null): string =>
+    value === null ? 'N/A' : `${(value * 100).toFixed(1)}%`;
+
+  const lines = [
+    `RemedyTrace Independent Adversarial Hold-Out Report (${result.datasetName})`,
+    `Items: ${result.fixtureCount} (${result.historicalPoolCount} historical pool) | Cases: ${result.caseCount} (${result.positiveCaseCount} positive / ${result.negativeCaseCount} negative)`,
+    `RemedyTrace: ${result.algorithmVersion} | BM25: ${result.bm25BaselineVersion} | Jaccard: ${result.jaccardBaselineVersion}`,
+    '',
+    'Metric                    | RemedyTrace | Okapi BM25 | Jaccard',
+    '--------------------------|-------------|------------|--------',
+    `Precision@1               | ${pct(result.remedyTraceMetrics.precisionAt1).padEnd(11)} | ${pct(result.bm25Metrics.precisionAt1).padEnd(10)} | ${pct(result.jaccardMetrics.precisionAt1)}`,
+    `Recall                    | ${pct(result.remedyTraceMetrics.recall).padEnd(11)} | ${pct(result.bm25Metrics.recall).padEnd(10)} | ${pct(result.jaccardMetrics.recall)}`,
+    `False-Positive Rate       | ${pct(result.remedyTraceMetrics.falsePositiveRate).padEnd(11)} | ${pct(result.bm25Metrics.falsePositiveRate).padEnd(10)} | ${pct(result.jaccardMetrics.falsePositiveRate)}`,
+    `No-Match Accuracy (All)   | ${pct(result.remedyTraceMetrics.noMatchAccuracy).padEnd(11)} | ${pct(result.bm25Metrics.noMatchAccuracy).padEnd(10)} | ${pct(result.jaccardMetrics.noMatchAccuracy)}`,
+    `Eligible-Incident NoMatch | ${pct(result.eligibilitySplit.remedyTraceEligibleNoMatchAccuracy).padEnd(11)} | ${pct(result.eligibilitySplit.bm25EligibleNoMatchAccuracy).padEnd(10)} | ${pct(result.eligibilitySplit.jaccardEligibleNoMatchAccuracy)}`,
+    `Non-Incident Gate         | ${pct(result.eligibilitySplit.remedyTraceNonIncidentRejectionAccuracy).padEnd(11)} | ${pct(result.eligibilitySplit.bm25NonIncidentRejectionAccuracy).padEnd(10)} | ${pct(result.eligibilitySplit.jaccardNonIncidentRejectionAccuracy)}`,
+    `Decoy False Positives     | ${String(result.remedyTraceMetrics.decoyFalsePositiveCount).padEnd(11)} | ${String(result.bm25Metrics.decoyFalsePositiveCount).padEnd(10)} | ${String(result.jaccardMetrics.decoyFalsePositiveCount)}`,
+    '',
+    `RemedyTrace Errors: ${result.errorExamples.length}/${result.caseCount} | Baseline Outperformed RemedyTrace: ${result.baselineOutperformedExamples.length}`,
+  ];
+
+  return lines.join('\n');
 }
 
 export function formatEvaluationSummary(result: EvaluationResult): string {
