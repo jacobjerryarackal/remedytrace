@@ -1,5 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MemoryRouter, Navigate, NavigationType, Route, Router, Routes } from 'react-router-dom';
+import {
+  ConnectedContextCacheStore,
+  type ConnectedContextCacheEntry,
+} from '@core/incident-graph-context';
+import type { ConnectedContextPageResult } from '@core/teamwork-graph';
 import { SAMPLE_LOAD_STEPS, type JiraProjectOption, type SampleLoadStepId } from '@core/sample-data-loader';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
 import { AppShell } from '@/components/AppShell';
@@ -18,11 +23,27 @@ import {
   type ForgeHistoryAdapter,
 } from '@/lib/forge-bridge';
 import {
+  fetchConnectedContext,
   fetchSampleProjects,
   fetchWorkspaceSnapshot,
   triggerLoadSampleStep,
   triggerRemoveSampleStep,
 } from '@/lib/workspace-client';
+
+export interface SharedConnectedContextController {
+  cacheVersion: number;
+  getEntry: (targetMode: WorkspaceMode, projectKey?: string | null) => ConnectedContextCacheEntry;
+  ensureLoaded: (
+    targetMode: WorkspaceMode,
+    projectKey?: string | null,
+    options?: { forceRefresh?: boolean },
+  ) => Promise<void>;
+  mergePage: (
+    targetMode: WorkspaceMode,
+    projectKey: string | null | undefined,
+    page: ConnectedContextPageResult,
+  ) => void;
+}
 import { ConnectedContextPage } from '@/pages/ConnectedContextPage';
 import { EvaluationLabPage } from '@/pages/EvaluationLabPage';
 import { IncidentDetailPage } from '@/pages/IncidentDetailPage';
@@ -60,6 +81,44 @@ export default function App() {
   const [pendingConfirmation, setPendingConfirmation] =
     useState<SampleDataPendingConfirmation | null>(null);
   const [sampleProgress, setSampleProgress] = useState<SampleOperationProgressState | null>(null);
+  const connectedContextCacheRef = useRef<ConnectedContextCacheStore>(
+    new ConnectedContextCacheStore(),
+  );
+  const [connectedContextCacheVersion, setConnectedContextCacheVersion] = useState<number>(0);
+
+  const bumpConnectedContextCache = useCallback(() => {
+    setConnectedContextCacheVersion((v) => v + 1);
+  }, []);
+
+  const connectedContextController = useMemo<SharedConnectedContextController>(
+    () => ({
+      cacheVersion: connectedContextCacheVersion,
+      getEntry: (targetMode, projectKey) =>
+        connectedContextCacheRef.current.get(targetMode, projectKey),
+      ensureLoaded: async (targetMode, projectKey, options) => {
+        const current = connectedContextCacheRef.current.get(targetMode, projectKey);
+        if (!options?.forceRefresh && current.status !== 'idle') {
+          return;
+        }
+        try {
+          await connectedContextCacheRef.current.ensureLoaded({
+            mode: targetMode,
+            projectKey,
+            forceRefresh: options?.forceRefresh,
+            fetcher: fetchConnectedContext,
+            onStateChange: bumpConnectedContextCache,
+          });
+        } catch {
+          // Error is stored on the cache entry and exposed cleanly via getEntry().
+        }
+      },
+      mergePage: (targetMode, projectKey, page) => {
+        connectedContextCacheRef.current.mergePage(targetMode, projectKey, page);
+        bumpConnectedContextCache();
+      },
+    }),
+    [connectedContextCacheVersion, bumpConnectedContextCache],
+  );
 
   const [forgeNav, setForgeNav] = useState<{
     navigator: ForgeHistoryAdapter;
@@ -153,6 +212,8 @@ export default function App() {
   };
 
   const handleRefresh = () => {
+    connectedContextCacheRef.current.clear();
+    bumpConnectedContextCache();
     setRefreshTick((t) => t + 1);
   };
 
@@ -414,6 +475,7 @@ export default function App() {
             mode={mode}
             selectedProjectKey={selectedProjectKey}
             onRefreshWorkspace={handleRefresh}
+            connectedContextController={connectedContextController}
           />
         }
       />
@@ -426,6 +488,7 @@ export default function App() {
             snapshot={snapshot}
             selectedProjectKey={selectedProjectKey}
             onSelectProject={setSelectedProjectKey}
+            connectedContextController={connectedContextController}
           />
         }
       />

@@ -167,6 +167,12 @@ async function run() {
     if (!detailBody.includes('(simulated)')) {
       throw new Error('Expected simulated chronology label "(simulated)" on incident detail page');
     }
+    await page.getByTestId('incident-teamwork-graph-card').waitFor();
+    await page.getByTestId('incident-twg-available').waitFor();
+    await page.getByTestId('incident-twg-direct-FIXTURE-17').waitFor();
+    await page.getByTestId('incident-twg-direct-DEMO-ACT-04').waitFor();
+    await page.getByTestId('incident-twg-contextual-MOBL-296').waitFor();
+    await page.getByTestId('incident-twg-teams-section').waitFor();
     const strongShot = path.join(SCREENSHOT_DIR, 'sample-strong-match-desktop.png');
     await page.screenshot({ path: strongShot, fullPage: true });
     results.screenshots.push(strongShot);
@@ -189,10 +195,11 @@ async function run() {
     }
     results.assertions.push('Existing RemedyTrace escalations panel separates MOBL-314 from corrective actions');
 
-    // D3) Demo Mode blocks all Jira writes strictly
+    // D3) Demo Mode blocks all Jira writes strictly & skips live TWG calls
     await page.goto(`${baseUrl}?mode=demo&route=/incidents/FIXTURE-17`, {
       waitUntil: 'networkidle',
     });
+    await page.getByTestId('incident-twg-demo-notice').waitFor();
     await page.getByTestId('demo-read-only-write-notice').waitFor();
     if (!(await page.getByTestId('notify-action-DEMO-ACT-04').isDisabled())) {
       throw new Error('Notify owner button must be disabled in Demo Mode');
@@ -266,8 +273,22 @@ async function run() {
     await page.getByTestId('work-items-space-section').getByText('Jira space work items (SAM1)').waitFor();
     await page.getByTestId('work-items-space-section').getByText('Analyze FIXTURE-17').click();
     await page.getByTestId('side-by-side-comparison').waitFor();
+
+    // D7) Incident Detail empty & permission-denied Teamwork Graph states keep Jira analysis intact
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=empty&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('side-by-side-comparison').waitFor();
+    await page.getByTestId('incident-twg-empty').waitFor();
+
+    await page.goto(`${baseUrl}?liveState=sample&twgPreview=error&route=/incidents/FIXTURE-17`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('side-by-side-comparison').waitFor();
+    await page.getByTestId('incident-twg-permission-error').waitFor();
+    await page.getByTestId('incident-twg-retry').waitFor();
     results.assertions.push(
-      'Global Page confirm-first comment & escalation modals, Demo Mode safety, duplicate guard, and ?space= navigation verified',
+      'Global Page confirm-first comment & escalation modals, Demo Mode safety, duplicate guard, incident-level Teamwork Graph states, and ?space= navigation verified',
     );
 
     await page.goto(`${baseUrl}?liveState=sample&route=/incidents/FIXTURE-21`, {

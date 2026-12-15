@@ -10,8 +10,13 @@ import {
   isDemoModeWriteBlocked,
   type GlobalCommentConfirmationPreview,
 } from '@core/incident-remediation-view';
+import {
+  buildIncidentTeamworkGraphContext,
+  type ConnectedContextCacheEntry,
+} from '@core/incident-graph-context';
 import type { LiveCorrectiveActionView, LiveMatchedHistoricalIncident } from '@core/live-incident-service';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
+import type { SharedConnectedContextController } from '@/App';
 import {
   cleanDisplayTitle,
   extractSharedEvidenceTerms,
@@ -26,6 +31,7 @@ import {
   IncidentCommentConfirmationModal,
   IncidentEscalationConfirmationModal,
 } from '@/components/IncidentActionModals';
+import { IncidentTeamworkGraphCard } from '@/components/IncidentTeamworkGraphCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -62,11 +68,13 @@ export function IncidentDetailPage({
   mode = 'live',
   selectedProjectKey = '',
   onRefreshWorkspace = () => undefined,
+  connectedContextController,
 }: {
   snapshot: WorkspaceSnapshot;
   mode?: WorkspaceMode;
   selectedProjectKey?: string;
   onRefreshWorkspace?: () => void;
+  connectedContextController?: SharedConnectedContextController;
 }) {
   const { issueKey } = useParams<{ issueKey: string }>();
   const navigate = useNavigate();
@@ -118,6 +126,27 @@ export function IncidentDetailPage({
     setEscalationNotice(null);
   }, [incident?.key]);
 
+  const effectiveProjectKey = incident?.projectKey ?? (selectedProjectKey || null);
+  const graphCacheEntry: ConnectedContextCacheEntry = connectedContextController
+    ? connectedContextController.getEntry(mode, effectiveProjectKey)
+    : { status: 'idle', data: null, error: null };
+
+  useEffect(() => {
+    if (!connectedContextController || !incident || mode !== 'live') {
+      return;
+    }
+    const currentEntry = connectedContextController.getEntry(mode, effectiveProjectKey);
+    if (currentEntry.status === 'idle') {
+      void connectedContextController.ensureLoaded(mode, effectiveProjectKey);
+    }
+  }, [
+    connectedContextController,
+    incident?.key,
+    mode,
+    effectiveProjectKey,
+    connectedContextController?.cacheVersion,
+  ]);
+
   if (!incident) {
     return (
       <div className="space-y-4">
@@ -151,7 +180,6 @@ export function IncidentDetailPage({
     [activeMatch],
   );
 
-  const effectiveProjectKey = incident.projectKey ?? (selectedProjectKey || null);
   const writesBlockedByDemo = isDemoModeWriteBlocked(mode, incident.isSyntheticDemo);
   const escalationView = useMemo(
     () =>
@@ -164,6 +192,22 @@ export function IncidentDetailPage({
       }),
     [mode, incident.isSyntheticDemo, analysis, sessionCreatedEscalation, sessionDiscoveredEscalation],
   );
+
+  const incidentGraphContext = useMemo(() => {
+    if (!graphCacheEntry.data) return null;
+    return buildIncidentTeamworkGraphContext({
+      incidentKey: analysis.assessment.issueKey,
+      projectKey: effectiveProjectKey,
+      analysis,
+      connectedContext: graphCacheEntry.data,
+      existingEscalations: escalationView.existingEscalations,
+    });
+  }, [
+    graphCacheEntry.data,
+    analysis,
+    effectiveProjectKey,
+    escalationView.existingEscalations,
+  ]);
 
   const handleOpenCommentModal = useCallback(
     (match: LiveMatchedHistoricalIncident, action: LiveCorrectiveActionView) => {
@@ -927,6 +971,30 @@ export function IncidentDetailPage({
           )}
         </section>
       )}
+
+      {/* Non-blocking contextual Teamwork Graph signals (below deterministic incident triage) */}
+      <IncidentTeamworkGraphCard
+        mode={mode}
+        projectKey={effectiveProjectKey}
+        status={graphCacheEntry.status}
+        graphContext={incidentGraphContext}
+        errorMessage={graphCacheEntry.error}
+        isSyntheticDemo={incident.isSyntheticDemo}
+        onRetry={() => {
+          if (connectedContextController && mode === 'live') {
+            void connectedContextController.ensureLoaded(mode, effectiveProjectKey, {
+              forceRefresh: true,
+            });
+          }
+        }}
+        onRefresh={() => {
+          if (connectedContextController && mode === 'live') {
+            void connectedContextController.ensureLoaded(mode, effectiveProjectKey, {
+              forceRefresh: true,
+            });
+          }
+        }}
+      />
 
       <IncidentCommentConfirmationModal
         preview={pendingComment}
