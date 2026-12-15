@@ -22,6 +22,7 @@ import type {
   TeamworkGraphProbeEntry,
 } from '@core/teamwork-graph';
 import type { WorkspaceMode, WorkspaceSnapshot } from '@core/workspace-types';
+import type { SharedConnectedContextController } from '@/App';
 import {
   fetchConnectedContext,
   fetchConnectedContextPageClient,
@@ -250,11 +251,13 @@ export function ConnectedContextPage({
   snapshot,
   selectedProjectKey = '',
   onSelectProject = () => undefined,
+  connectedContextController,
 }: {
   mode: WorkspaceMode;
   snapshot: WorkspaceSnapshot;
   selectedProjectKey?: string;
   onSelectProject?: (key: string) => void;
+  connectedContextController?: SharedConnectedContextController;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSpaceParam = searchParams.get('space');
@@ -281,9 +284,9 @@ export function ConnectedContextPage({
     setSearchParams(nextParams, { replace: true });
   };
 
-  const [contextData, setContextData] = useState<ConnectedContextResult | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [localContextData, setLocalContextData] = useState<ConnectedContextResult | null>(null);
+  const [localLoading, setLocalLoading] = useState<boolean>(true);
+  const [localErrorMessage, setLocalErrorMessage] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState<number>(0);
   const [workItemTab, setWorkItemTab] = useState<WorkItemViewTab>('split');
   const [pagingQueryKey, setPagingQueryKey] = useState<TeamworkGraphPaginatedQueryKey | null>(null);
@@ -291,29 +294,68 @@ export function ConnectedContextPage({
     Partial<Record<TeamworkGraphPaginatedQueryKey, string>>
   >({});
 
+  const sharedEntry = connectedContextController
+    ? connectedContextController.getEntry(mode, activeSpaceKey || undefined)
+    : null;
+
+  const contextData = connectedContextController
+    ? sharedEntry?.status === 'ready'
+      ? sharedEntry.data
+      : null
+    : localContextData;
+  const loading = connectedContextController
+    ? sharedEntry?.status === 'loading' || sharedEntry?.status === 'idle'
+    : localLoading;
+  const errorMessage = connectedContextController
+    ? sharedEntry?.status === 'error'
+      ? sharedEntry.error
+      : null
+    : localErrorMessage;
+
   const loadGraph = useCallback(async () => {
-    setLoading(true);
-    setErrorMessage(null);
+    if (connectedContextController) {
+      setPageErrors({});
+      const current = connectedContextController.getEntry(mode, activeSpaceKey || undefined);
+      if (current.status === 'idle') {
+        await connectedContextController.ensureLoaded(mode, activeSpaceKey || undefined);
+      }
+      return;
+    }
+
+    setLocalLoading(true);
+    setLocalErrorMessage(null);
     setPageErrors({});
     try {
       const result = await fetchConnectedContext({
         mode,
         projectKey: activeSpaceKey || undefined,
       });
-      setContextData(result);
+      setLocalContextData(result);
     } catch (err) {
-      setContextData(null);
-      setErrorMessage(
+      setLocalContextData(null);
+      setLocalErrorMessage(
         err instanceof Error ? err.message : 'Unable to load Teamwork Graph connected context.',
       );
     } finally {
-      setLoading(false);
+      setLocalLoading(false);
     }
-  }, [mode, activeSpaceKey]);
+  }, [connectedContextController, mode, activeSpaceKey]);
 
   useEffect(() => {
     void loadGraph();
-  }, [loadGraph, refreshTick]);
+  }, [loadGraph]);
+
+  useEffect(() => {
+    if (refreshTick === 0) return;
+    setPageErrors({});
+    if (connectedContextController) {
+      void connectedContextController.ensureLoaded(mode, activeSpaceKey || undefined, {
+        forceRefresh: true,
+      });
+      return;
+    }
+    void loadGraph();
+  }, [refreshTick]);
 
   const handleLoadNextPage = async (queryKey: TeamworkGraphPaginatedQueryKey) => {
     if (!contextData) return;
@@ -329,7 +371,15 @@ export function ConnectedContextPage({
         projectId: contextData.selectedSpace?.id ?? null,
         after: cursor,
       });
-      setContextData((prev) => (prev ? mergeConnectedContextPage(prev, page) : prev));
+      if (connectedContextController) {
+        connectedContextController.mergePage(
+          mode,
+          activeSpaceKey || contextData.selectedSpace?.key,
+          page,
+        );
+      } else {
+        setLocalContextData((prev) => (prev ? mergeConnectedContextPage(prev, page) : prev));
+      }
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : `Failed to load next page for ${queryKey}.`;
