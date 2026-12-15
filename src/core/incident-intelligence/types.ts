@@ -211,10 +211,98 @@ export interface EvaluationResult {
   decoyCount: number;
   algorithmVersion: string;
   baselineVersion: string;
+  bm25BaselineVersion?: string;
   metricDefinitions: EvaluationMetricDefinitions;
   engineMetrics: RetrievalMetrics;
   baselineMetrics: RetrievalMetrics;
+  bm25BaselineMetrics?: RetrievalMetrics;
   comparison: EvaluationComparisonDelta;
+  bm25Comparison?: EvaluationComparisonDelta;
   caseOutcomes: EvaluationCaseOutcome[];
   baselineCaseOutcomes: EvaluationCaseOutcome[];
+  bm25BaselineCaseOutcomes?: EvaluationCaseOutcome[];
+}
+
+export type AdversarialCategory =
+  | 'semantic-paraphrase'
+  | 'vocabulary-variation'
+  | 'missing-metadata'
+  | 'cross-service-false-friend'
+  | 'same-service-unrelated'
+  | 'sparse-description'
+  | 'non-incident'
+  | 'novel-incident';
+
+export interface AdversarialHoldoutCase extends EvaluationCase {
+  category: AdversarialCategory;
+  inclusionRationale: string;
+}
+
+export interface AdversarialCategoryMetrics {
+  category: AdversarialCategory;
+  totalCases: number;
+  positiveCases: number;
+  negativeCases: number;
+  remedyTracePrecisionAt1: number | null;
+  remedyTraceRecall: number | null;
+  remedyTraceNoMatchAccuracy: number | null;
+  bm25PrecisionAt1: number | null;
+  bm25Recall: number | null;
+  bm25NoMatchAccuracy: number | null;
+  jaccardPrecisionAt1: number | null;
+  jaccardRecall: number | null;
+  jaccardNoMatchAccuracy: number | null;
+}
+
+export interface AdversarialCaseComparison {
+  caseId: string;
+  category: AdversarialCategory;
+  queryIncidentKey: string;
+  expectedMatchKeys: string[];
+  expectedNoMatch: boolean;
+  inclusionRationale: string;
+  remedyTraceReturned: Array<{ key: string; tier: SimilarityTier; score: number }>;
+  remedyTracePassed: boolean;
+  bm25Returned: Array<{ key: string; tier: SimilarityTier; score: number }>;
+  bm25Passed: boolean;
+  jaccardReturned: Array<{ key: string; tier: SimilarityTier; score: number }>;
+  jaccardPassed: boolean;
+  baselineOutperformedRemedyTrace: boolean;
+}
+
+export interface AdversarialEligibilitySplit {
+  eligibleIncidentNegativeCount: number;
+  nonIncidentNegativeCount: number;
+  remedyTraceEligibleNoMatchAccuracy: number | null;
+  bm25EligibleNoMatchAccuracy: number | null;
+  jaccardEligibleNoMatchAccuracy: number | null;
+  remedyTraceNonIncidentRejectionAccuracy: number | null;
+  bm25NonIncidentRejectionAccuracy: number | null;
+  jaccardNonIncidentRejectionAccuracy: number | null;
+}
+
+export interface AdversarialHoldoutEvaluationResult {
+  datasetName: string;
+  fixtureCount: number;
+  historicalPoolCount: number;
+  caseCount: number;
+  positiveCaseCount: number;
+  negativeCaseCount: number;
+  trueRepeatPairCount: number;
+  decoyCount: number;
+  algorithmVersion: string;
+  bm25BaselineVersion: string;
+  jaccardBaselineVersion: string;
+  limitationsNotice: string;
+  metricDefinitions: EvaluationMetricDefinitions;
+  remedyTraceMetrics: RetrievalMetrics;
+  bm25Metrics: RetrievalMetrics;
+  jaccardMetrics: RetrievalMetrics;
+  eligibilitySplit: AdversarialEligibilitySplit;
+  remedyTraceVsBm25: EvaluationComparisonDelta;
+  remedyTraceVsJaccard: EvaluationComparisonDelta;
+  categoryBreakdown: AdversarialCategoryMetrics[];
+  caseComparisons: AdversarialCaseComparison[];
+  errorExamples: AdversarialCaseComparison[];
+  baselineOutperformedExamples: AdversarialCaseComparison[];
 }

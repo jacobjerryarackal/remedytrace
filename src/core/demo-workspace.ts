@@ -7,6 +7,7 @@ import {
   DEFAULT_MATCHING_CONFIG,
   findSimilarIncidents,
   GOLDEN_DATASET_FIXTURES,
+  runAdversarialHoldoutEvaluation,
   runIncidentIntelligenceEvaluation,
   toRuntimeIncident,
   type Incident,
@@ -383,6 +384,7 @@ export function buildDemoWorkspaceSnapshot(
     errorNotice: null,
     rovoCapabilities: ROVO_AGENT_CAPABILITIES,
     evaluation: runIncidentIntelligenceEvaluation(),
+    holdoutEvaluation: runAdversarialHoldoutEvaluation(),
   };
 }
 

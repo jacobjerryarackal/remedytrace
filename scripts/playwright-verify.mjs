@@ -447,6 +447,22 @@ async function run() {
       'Connected Context verified: graph inspector, user vs space teams, assigned vs reported, pagination, partial/empty/error states',
     );
 
+    // F4) Evaluation page separated benchmark sections
+    await page.goto(`${baseUrl}?liveState=sample&route=/evaluation`, {
+      waitUntil: 'networkidle',
+    });
+    await page.getByTestId('evaluation-scope-notice').waitFor();
+    await page.getByTestId('eval-section-golden').waitFor();
+    await page.getByTestId('eval-section-holdout').waitFor();
+    await page.getByTestId('eval-section-baselines').waitFor();
+    results.overflowChecks.push({
+      viewport: '1440x900 (evaluation)',
+      overflow: await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth),
+    });
+    results.assertions.push(
+      'Evaluation page separates golden benchmark, independent hold-out benchmark, and Okapi BM25 baseline comparison',
+    );
+
     // G) Dark Mode check (?mode=demo&theme=dark)
     await page.goto(`${baseUrl}?mode=demo&theme=dark`, { waitUntil: 'networkidle' });
     await page.getByTestId('signature-match-panel').waitFor();
