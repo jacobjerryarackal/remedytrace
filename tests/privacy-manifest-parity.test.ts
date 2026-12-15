@@ -7,6 +7,7 @@ describe('Phase 6 documentation parity across PRIVACY.md, JUDGE_TESTING.md, and 
   const privacyText = fs.readFileSync(path.join(rootDir, 'PRIVACY.md'), 'utf8');
   const judgeText = fs.readFileSync(path.join(rootDir, 'docs/JUDGE_TESTING.md'), 'utf8');
   const readmeText = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+  const mcpText = fs.readFileSync(path.join(rootDir, 'docs/MCP_SETUP.md'), 'utf8');
   const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>;
   };
@@ -43,12 +44,24 @@ describe('Phase 6 documentation parity across PRIVACY.md, JUDGE_TESTING.md, and 
       expect(docText).toContain('read:graph:*');
     }
     expect(judgeText).not.toContain('All Rovo actions only read Jira');
-    expect(judgeText).toContain('Not yet shared externally');
+    expect(judgeText).toContain('Developer Console external sharing is enabled without Marketplace publication');
+    expect(judgeText).toContain('external clean-site installation outside maintainer test sites has not yet been independently executed');
+    expect(judgeText).toContain('remedytrace-adversarial-holdout-v1');
+    expect(judgeText).not.toContain('No hold-out evaluation dataset yet');
+    expect(judgeText).not.toContain('Not yet shared externally');
+    expect(judgeText).not.toContain('or **Jira Site Administrator** if testing without Teamwork Graph');
     expect(judgeText).toContain('Organization Administrator');
     expect(judgeText).toContain('Connected apps');
     expect(judgeText).toContain('OAuth 2.1');
     expect(readmeText).not.toContain('Rovo Assistant (`rovo:agent`), and `RemedyTrace MCP` (`rovo:mcp`) strictly perform read-only lookups');
+    expect(readmeText).not.toContain('Hold-out evaluation status:** **Pending.');
+    expect(readmeText).not.toContain('5 read:graph:* scopes on feat/teamwork-graph');
+    expect(readmeText).not.toContain('each method emits at most 1 top-1 prediction above threshold');
+    expect(readmeText).toContain('remedytrace-adversarial-holdout-v1');
     expect(readmeText).toContain('`create_escalation`');
+    expect(mcpText).toContain('Production `3.0.0`');
+    expect(privacyText).toContain('December 15, 2026');
+    expect(privacyText).not.toContain('v2.5.0');
     expect(privacyText).toContain('does not claim external security certifications');
     expect(privacyText).toContain('does not claim any security certification or Atlassian Marketplace listing approval');
   });

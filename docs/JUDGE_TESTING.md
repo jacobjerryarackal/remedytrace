@@ -6,40 +6,40 @@
 
 ## 1. Prerequisites & Administrator Consent Requirements
 
-- **Atlassian Jira Cloud site:** Any Jira Cloud Software or Jira Service Management (JSM) site where you hold **Organization Administrator** privileges (required when installing the release candidate declaring Teamwork Graph `read:graph:*` scopes alongside Jira scopes; a **Jira Site Administrator** alone suffices only for `read:jira-work` and `write:jira-work` builds without `read:graph:*`).
+- **Atlassian Jira Cloud site:** Any Jira Cloud Software or Jira Service Management (JSM) site where you hold **Organization Administrator** privileges (required for Production **`3.0.0`** / `main` / Development **`5.8.0`** because `manifest.yml` declares the 5 read-only Teamwork Graph `read:graph:*` scopes alongside Jira scopes; a **Jira Site Administrator** alone suffices only for builds omitting `read:graph:*`).
 - **Administrator breakdown by capability:**
   - **Jira Site Administrator (minimum):** Required to install an app declaring `read:jira-work` and `write:jira-work`. Also required under **Atlassian Administration → Apps → Sites → `<site>` → Connected apps** to opt in and enable the 4 read-only `rovo:mcp` tools for external MCP clients.
-  - **Organization Administrator (required for `feat/teamwork-graph` release candidate):** Required at install or major-version upgrade whenever any of the 5 `read:graph:*` Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) are declared. If declined or unavailable, core Jira REST matching, remediation, Global Page, and Issue Panel workflows continue working without Teamwork Graph.
+  - **Organization Administrator (required for Production `3.0.0` / `main`):** Required at install or major-version upgrade whenever any of the 5 `read:graph:*` Teamwork Graph scopes (`read:graph:issue:jira`, `read:graph:issue-status:jira`, `read:graph:project:jira`, `read:graph:user:atlassian`, `read:graph:team:atlassian`) are declared. If declined or unavailable, core Jira REST matching, remediation, Global Page, and Issue Panel workflows continue working without Teamwork Graph.
 - **Project permissions for interactive testing (`Load sample incidents` / `Remove sample data` / escalations):** Because RemedyTrace executes every read and write strictly as the current user (`api.asUser()`), your Jira user needs **Browse Projects**, **Create Issues**, **Link Issues**, **Add Comments**, **Transition Issues**, and **Delete Issues** permissions in the target test project.
 
 ## 2. External Distribution & Public Installation Link Status
 
-- **Current status:** *Not yet shared externally — Pending production release promotion and Developer Console Distribution setup.* Do **not** assume a public installation link is active until the maintainer enables it after review.
+- **Current status:** **Developer Console external sharing is enabled without Marketplace publication** (Production **`v3.0.0`** / Major Version **`3`**), while `main` / Development **`5.8.0`** holds Phase 1 adversarial hold-out evaluation, Phase 2 incident-level Teamwork Graph context, and Phase 3 onboarding refinements ahead of the next Production promotion. Note: **external clean-site installation outside maintainer test sites has not yet been independently executed**, and signed Developer Console installation URLs are never committed to Git.
 - **Can an external installation link be generated without publishing to Marketplace?**
-  - **Yes.** Atlassian Forge allows sharing an unlicensed app externally without a public Marketplace listing via **Developer Console → Distribution → Share with external sites (`Sharing`)**. Notice that:
-    - The target build must be deployed to **`production`** (`forge deploy -e production`).
+  - **Yes.** Atlassian Forge allows sharing an unlicensed app externally without a public Marketplace listing via **Developer Console → Distribution → Sharing**. Notice that:
+    - The shared target build must be deployed to **`production`** (`forge deploy -e production`).
     - `manifest.yml` has no `licensing:` block (verified: `License: false`).
     - The app ID must not already be submitted for a public Marketplace listing (public Marketplace submission disables direct console installation links for that app ID).
-- **Required Developer Console fields before enabling external sharing (`Sharing`):**
-  1. **Vendor / Developer Name:** e.g., `Jacob Jerry Arackal`
-  2. **Customer Support URL / Contact:** `jacobjerryarackal123@gmail.com` (or repository support page)
-  3. **Public Privacy Policy URL:** Public URL pointing to the updated [`PRIVACY.md`](../PRIVACY.md) once merged to the public default branch (must disclose all 7 manifest scopes, `create_escalation`, `rovo:skill`, `rovo:mcp`, and Teamwork Graph).
-  4. **Personal Data Declaration:** Declare that RemedyTrace accesses user/team/assignee fields on demand in Atlassian user context without storing copies in an app or external database.
+- **Configured Developer Console fields for external sharing (`Sharing`):**
+  1. **Vendor / Developer Name:** `Jacob Jerry Arackal`
+  2. **Customer Support URL / Contact:** `jacobjerryarackal123@gmail.com`
+  3. **Public Privacy Policy URL:** Public link to [`PRIVACY.md`](../PRIVACY.md) disclosing all 7 manifest scopes, `create_escalation`, `rovo:skill`, `rovo:mcp`, and Teamwork Graph.
+  4. **Personal Data Declaration:** RemedyTrace accesses user/team/assignee fields on demand in Atlassian user context without storing copies in an app or external database.
   5. *(Optional later for public Marketplace listing only)* Additional Marketplace assets: app icon, high-resolution screenshots, listing description/categories, EULA/terms URL, free pricing selection, and Atlassian Marketplace Partner Portal review.
 
 ## 3. End-to-End Fresh-Site Judge Installation Sequence (10 Steps)
 
-Once the maintainer promotes the candidate build to `production` and shares the Developer Console installation link:
+Using the maintainer-provided Developer Console installation link (once on a clean Jira Cloud site):
 
-1. **Install on a fresh Jira Cloud site:** Sign in as an **Organization Administrator** (or **Jira Site Administrator** if testing without Teamwork Graph), open the shared installation URL, select your target Jira Cloud site, review the 7 scopes (`read:jira-work`, `write:jira-work`, and the 5 `read:graph:*` scopes), and accept installation.
+1. **Install on a fresh Jira Cloud site:** Sign in as an **Organization Administrator**, open the shared installation URL, select your target Jira Cloud site, review the 7 scopes (`read:jira-work`, `write:jira-work`, and the 5 `read:graph:*` scopes), and accept installation.
 2. **Initial user consent & empty-site verification:** Open Jira → **Apps → RemedyTrace**. Confirm **Live Jira** mode loads cleanly with the empty-site setup notice (`Not enough incident history in Jira yet to detect recurrence`), zero silent fallback to Demo Mode, and inspectable **Demo Mode** toggle (`DEMO DATA` banner).
 3. **Verify Teamwork Graph Organization Admin consent (`Connected Context`):** Open **Connected Context** (`/connected-context`) from the top navigation. Confirm queries (`jiraSpaceWorkItems`, `atlassianUserAssignedJiraWorkItems`, `atlassianUserReportedJiraWorkItems`, `atlassianUserInTeams`, `atlassianTeamsBySpace`) load live site data—or, if Org Admin graph approval is absent, verify the actionable permission banner explains Organization Admin approval without breaking core Jira tabs.
 4. **Verify Rovo Availability & Agent Setup (if Rovo is enabled on your tenant):** Open **Ask Rovo** from Jira top navigation or an issue sidebar and confirm **RemedyTrace Assistant** (`remedytrace-assistant`, bundled with `remedytrace-triage-skill` Preview) appears. *(If Rovo is disabled on your Jira site/plan, skip directly to Step 6; core UI and matching work without Rovo.)*
 5. **Enable MCP Tools & OAuth 2.1 (optional external AI client test):** Have a Site/Org Admin open **Atlassian Administration** (`admin.atlassian.com`) → **Apps → Sites → `<your site>` → Connected apps → RemedyTrace** and explicitly enable the **4 read-only MCP tools** (`find_similar_incidents`, `get_linked_corrective_actions`, `summarize_remediation_evidence`, `draft_escalation`), then connect MCP Inspector (`https://mcp.atlassian.com/forge/687cc33d-db4b-4248-87f0-9b91191d3b62`) via OAuth 2.1. *(Ensure you opened RemedyTrace inside Jira at least once first so `api.asUser()` user consent is recorded.)*
 6. **Load simulated sample dataset safely:** In **Overview** (Live Jira mode), select a clean test project, click **Load sample incidents**, review the confirmation modal specifying `25` `[DEMO]` incidents and `7` corrective actions labeled `remedytrace-demo`, and run all 5 resumable steps. Note the top **`SAMPLE DATA`** banner distinguishing sample issues from organic production outages.
 7. **Test incident matching & unfinished corrective actions:** Open **Overview**, **Incidents**, **Remediation**, and a recurring sample incident's **Jira Issue Panel** (e.g., checkout surge matching HikariPool starvation). Verify score, signal weights, `svc-*` label vs missing native `components` provenance disclosure, explicit `(simulated)` chronology labels, confirm-first **Add comment** / **Create escalation issue** modals, and persistent discovery/exclusion of any created escalation Task.
-8. **Explore Connected Context (`space` navigation):** From an Incident Detail page, click **Open in Connected Context** (`/connected-context?space=<PROJECT_KEY>`). Verify space-scoped work items (`first <= 25` pagination), personal team memberships (`atlassianUserInTeams`), and that `atlassianTeamsBySpace` returning `0` teams renders no fabricated `Space → Team` edge.
-9. **Test Rovo Assistant & MCP (`draft_escalation` & `create_escalation` safety):** Ask **RemedyTrace Assistant** about your recurring sample incident key (verifying `thresholds: 0.36 / 0.54`, key citations, and existing-escalation checks), run `draft_escalation` / unconfirmed `create_escalation (confirmed: false)` without writing to Jira, and optionally invoke all 4 read-only `GET` MCP tools in MCP Inspector (`create_escalation` remains excluded from MCP).
+8. **Explore Connected Context (`space` navigation & incident context):** On Incident Detail, inspect the **Incident Teamwork Graph context** card (direct vs project-level graph relationships, separated from similarity scoring) and click **Inspect `<PROJECT_KEY>` in Connected Context** (`/connected-context?space=<PROJECT_KEY>`). Verify space-scoped work items (`first <= 25` pagination), personal team memberships (`atlassianUserInTeams`), and that `atlassianTeamsBySpace` returning `0` teams renders no fabricated `Space → Team` edge.
+9. **Test Rovo Assistant & MCP (`draft_escalation` & `create_escalation` safety):** Open the **Assistant** tab to copy pre-populated test prompts using your workspace's actual incident key, ask **RemedyTrace Assistant** (verifying `thresholds: 0.36 / 0.54`, key citations, and existing-escalation checks), run `draft_escalation` / unconfirmed `create_escalation (confirmed: false)` without writing to Jira, and optionally invoke all 4 read-only `GET` MCP tools in MCP Inspector (`create_escalation` remains excluded from MCP).
 10. **Clean up sample fixtures safely:** Click **Remove sample data** in the **`SAMPLE DATA`** banner (or **Overview** controls), confirm deletion of only `remedytrace-demo`-labeled issues, and confirm pre-existing Jira issues in your site remain completely untouched.
 
 ## 4. First-Time Setup Reference (Quick Check)
@@ -56,7 +56,8 @@ Once the maintainer promotes the candidate build to `production` and shares the 
 - **Demo Mode (`Demo Mode` toggle or `Preview demo data`):**
   - Runs strictly in-memory against isolated synthetic evaluation fixtures (`remedytrace-synthetic-golden-v1`).
   - Displays an unmistakable **`DEMO DATA`** warning banner at all times.
-  - Never reads from or writes to Jira.
+  - Never reads from or writes to Jira or Teamwork Graph.
+- **Data Boundary Summary:** **Live Jira** reads real customer issues (`api.asUser()`); **Sample Data** (`remedytrace-demo`) is real Jira test data tagged `(simulated)` and isolated for clean deletion; **Demo Mode** and **Evaluation** (`remedytrace-synthetic-golden-v1` + `remedytrace-adversarial-holdout-v1`) execute offline in memory with zero Jira writes.
 
 ## 6. Loading Sample Data (With Confirmation & Progress)
 
@@ -185,7 +186,7 @@ If Ask Rovo is available on your Jira site:
 ## 13. What Works Without Rovo
 
 All core RemedyTrace capabilities run **100% deterministically without Rovo or any external LLM**:
-- Full `jira:globalPage` workspace (**Overview**, **Incidents**, side-by-side comparison with confirm-first **Notify owner** and **Create escalation issue** actions, **Remediation**, **Assistant** manifest, **Evaluation**, plus **Connected Context** on `feat/teamwork-graph` linking bi-directionally via `?space=<KEY>`)
+- Full `jira:globalPage` workspace (**Overview**, **Incidents**, side-by-side comparison with confirm-first **Notify owner** and **Create escalation issue** actions + **Incident Teamwork Graph context** card, **Remediation**, **Connected Context** linking bi-directionally via `?space=<KEY>`, **Assistant** copyable prompts & capability manifest, and **Evaluation**)
 - Native `jira:issuePanel` on every Jira issue (with persistent escalation discovery and confirm-first actions)
 - Weighted deterministic matching engine & corrective-action linking
 - Isolated read-only **Demo Mode** and confirmation-gated Jira **Sample Data** loader/remover
@@ -199,7 +200,7 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 
 ## 15. Permissions & Data Handling
 
-- All Jira reads, Teamwork Graph queries, and Jira writes run via `api.asUser()` using the active user's permissions (`read:jira-work`, `write:jira-work`, plus the 5 read-only `read:graph:*` scopes on `feat/teamwork-graph`; `main` Production `v2.5.0` omits `read:graph:*`).
+- All Jira reads, Teamwork Graph queries, and Jira writes run via `api.asUser()` using the active user's permissions (`read:jira-work`, `write:jira-work`, plus the 5 read-only `read:graph:*` scopes on Production **`3.0.0`**, Development **`5.8.0`**, and `main`).
 - **Read-only MCP vs. confirmation-gated Jira writes:** All 4 `rovo:mcp` tools are strictly read-only (`actionVerb: GET`). In `rovo:agent` (`remedytrace-assistant` + `remedytrace-triage-skill`), the 5 `GET` actions are read-only while `create_escalation` (`actionVerb: CREATE`) strictly requires `confirmed: true` after explicit confirmation and checks duplicates first. Demo Mode blocks all Jira writes client-side and in UI controls. Adding a corrective-action comment or creating an escalation issue from either the **Jira Issue Panel** or the **Global Page Incident Detail** view requires explicit modal confirmation showing exact target keys, summary/body preview, and sample warnings before executing via `api.asUser()` with duplicate-prevention checks. Loading or removing `remedytrace-demo` sample records likewise requires explicit confirmation dialogs.
 - **No external API egress:** `manifest.yml` declares zero external network permissions (`permissions.external` is absent); Jira incident and graph data never leave Atlassian Forge / Atlassian Cloud.
 - **No separate database copy:** RemedyTrace reads live Jira issues and Teamwork Graph relationships on demand without replicating data into Forge Storage/KVS or external databases.
@@ -207,7 +208,7 @@ All core RemedyTrace capabilities run **100% deterministically without Rovo or a
 ## 16. Known Limitations
 
 - **Bounded retrieval window:** Live workspace matching scans up to **100** eligible incidents (`4` pages × `25`) within the last **365 days** to comply with Forge execution limits and Jira API guardrails; Connected Context Teamwork Graph queries fetch up to **25** items per page (`$after` cursor pagination).
-- **No hold-out evaluation dataset yet:** The offline evaluation suite measures regression behavior across the 25 synthetic fixtures (`remedytrace-synthetic-golden-v1`); real-world generalization on uncurated sites is not yet benchmarked against a separate hold-out corpus.
+- **Offline synthetic benchmarks only:** The **Evaluation** suite runs both the 25-fixture curated golden set (`remedytrace-synthetic-golden-v1`) and the 60-item independent adversarial hold-out suite (`remedytrace-adversarial-holdout-v1` — 24 candidate pool + 36 cases on `main` / Development `5.8.0`) against Okapi BM25 and Keyword Jaccard baselines. Both datasets are author-created offline corpora rather than uncurated third-party production Jira incident logs.
 - **Project issue-type fallback:** Projects lacking an `Incident` issue type receive `Task` + label `incident` when sample data is loaded; ordinary Tasks without the `incident` label remain excluded from live matching.
 - **Rovo, MCP & Teamwork Graph Preview availability:** Rovo agent (`remedytrace-assistant`), `remedytrace-triage-skill` (Preview), `rovo:mcp` (Preview), and Teamwork Graph (`read:graph:*`, Preview requiring Organization Admin consent) depend on tenant features and admin opt-in. When any of them is unavailable, core UI incident matching and corrective-action workflows operate independently via Jira REST API v3.
 

@@ -7,6 +7,8 @@ describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
   const manifestText = fs.readFileSync(manifestPath, 'utf8');
   const pagePath = path.resolve(__dirname, '../web/src/pages/RovoAssistantPage.tsx');
   const pageText = fs.readFileSync(pagePath, 'utf8');
+  const overviewPath = path.resolve(__dirname, '../web/src/pages/OverviewPage.tsx');
+  const overviewText = fs.readFileSync(overviewPath, 'utf8');
 
   test('ROVO_AGENT_CAPABILITIES represents all 6 agent actions, create_escalation confirmation gate, skill, and 4-tool read-only MCP server', () => {
     expect(ROVO_AGENT_CAPABILITIES.agentKey).toBe('remedytrace-assistant');
@@ -64,9 +66,21 @@ describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
     expect(pageText).not.toContain('Rovo actions: Read-only (GET)');
     expect(pageText).toContain('rovo-skill-section');
     expect(pageText).toContain('rovo-mcp-section');
+    expect(pageText).toContain('rovo-example-prompts');
+    expect(pageText).toContain('rovo-demo-mode-note');
+    expect(pageText).toContain('rovo-copy-fallback-notice');
+    expect(pageText).toContain('mcp-copy-fallback-notice');
+    expect(pageText).toContain('mcp-setup-steps');
+    expect(pageText).toContain('if (snapshot.isDemoData)');
+    expect(pageText).toContain("return '<ISSUE-KEY>'");
+    expect(pageText).toContain('clearTimeout(timeoutRef.current)');
+    expect(pageText).toContain('tryExecCommandCopy');
+    expect(pageText).toContain('aria-label={`Copy prompt: ${prompt.label}`}');
+    expect(pageText).toContain('&lt;your Jira Cloud site&gt;');
     expect(pageText).toContain('skill.toolKeys');
     expect(pageText).toContain('mcpServer.toolKeys');
     expect(pageText).toContain('Excluded from MCP');
     expect(pageText).toContain('confirmed: true');
+    expect(overviewText).toContain('judge-orientation-card');
   });
 });

@@ -103,6 +103,11 @@ async function run() {
     // A) Live Mode empty state + accurate permission copy + confirmation required before Load
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: 'Incident intelligence overview' }).waitFor();
+    await page.getByTestId('judge-orientation-card').waitFor();
+    const orientationText = await page.getByTestId('judge-orientation-card').innerText();
+    if (!orientationText.includes('Live Jira') || !orientationText.includes('Demo Mode')) {
+      throw new Error(`Expected Live Jira and Demo Mode boundary labels in judge-orientation-card, got: ${orientationText}`);
+    }
     const liveBody = await page.locator('body').innerText();
     if (liveBody.includes('asUser read:jira-work only')) {
       throw new Error('Misleading "asUser read:jira-work only" text still present');
@@ -323,8 +328,36 @@ async function run() {
     await page.getByRole('link', { name: 'Assistant', exact: true }).click();
     await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor();
     await page.getByTestId('rovo-agent-section').waitFor();
+    await page.getByTestId('rovo-example-prompts').waitFor();
     await page.getByTestId('rovo-skill-section').waitFor();
     await page.getByTestId('rovo-mcp-section').waitFor();
+    await page.getByTestId('mcp-setup-steps').waitFor();
+    const examplePromptsText = await page.getByTestId('rovo-example-prompts').innerText();
+    if (examplePromptsText.includes('<ISSUE-KEY>') || !/\b[A-Z][A-Z0-9]+-\d+\b/.test(examplePromptsText)) {
+      throw new Error(`Expected live/sample issue key in rovo-example-prompts, got: ${examplePromptsText}`);
+    }
+    const mcpSetupText = await page.getByTestId('mcp-setup-steps').innerText();
+    if (!mcpSetupText.includes('<your Jira Cloud site>') || !mcpSetupText.includes('Connected apps') || !mcpSetupText.includes('OAuth 2.1')) {
+      throw new Error(`Expected site selection, Connected apps, and OAuth 2.1 checklist in mcp-setup-steps, got: ${mcpSetupText}`);
+    }
+    // Verify accessible Copy prompt interaction + clipboard rejection fallback without unhandled errors
+    await desktopCtx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl });
+    const firstCopyBtn = page.getByRole('button', { name: 'Copy prompt: Find similar & thresholds (GET)' });
+    await firstCopyBtn.click();
+    await page.getByRole('button', { name: 'Copy prompt: Find similar & thresholds (GET)' }).getByText('Copied').waitFor();
+    const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+    if (!clipboardText.includes('thresholds (0.36/0.54)')) {
+      throw new Error(`Expected prompt text in clipboard, got: ${clipboardText}`);
+    }
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new Error('Clipboard blocked by test frame')) },
+      });
+      document.execCommand = () => false;
+    });
+    await page.getByRole('button', { name: 'Copy MCP endpoint URL' }).click();
+    await page.getByTestId('mcp-copy-fallback-notice').waitFor();
     const rovoBody = await page.locator('body').innerText();
     if (!rovoBody.includes('separate from confirmation-gated')) {
       throw new Error('Assistant page did not clarify Rovo separation from modal/sample operations');
@@ -346,6 +379,17 @@ async function run() {
     const assistantShot = path.join(SCREENSHOT_DIR, 'assistant-desktop.png');
     await page.screenshot({ path: assistantShot, fullPage: true });
     results.screenshots.push(assistantShot);
+
+    // F1b) Assistant in Demo Mode must NEVER suggest FIXTURE-* keys for live Jira Ask Rovo prompts
+    await page.goto(`${baseUrl}?mode=demo&route=/rovo`, { waitUntil: 'networkidle' });
+    await page.getByTestId('rovo-demo-mode-note').waitFor();
+    const demoPromptsText = await page.getByTestId('rovo-example-prompts').innerText();
+    if (!demoPromptsText.includes('<ISSUE-KEY>') || /\bFIXTURE-\d+\b/i.test(demoPromptsText)) {
+      throw new Error(`Demo Mode leaked FIXTURE-* key into Ask Rovo prompts: ${demoPromptsText}`);
+    }
+    results.assertions.push(
+      'Assistant Copy interaction, iframe clipboard fallback, and Demo Mode <ISSUE-KEY> guard verified',
+    );
 
     // F2) Connected Context populated + interactive inspector + pagination + states
     await page.goto(`${baseUrl}?liveState=sample&twgPreview=available&route=/connected-context`, {
