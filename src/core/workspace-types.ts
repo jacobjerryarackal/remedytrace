@@ -203,3 +203,30 @@ export const ROVO_AGENT_CAPABILITIES: WorkspaceSnapshot['rovoCapabilities'] = {
     },
   ],
 };
+
+/**
+ * Selects a real Jira issue key for Ask Rovo examples only when Live Jira mode
+ * is active and non-synthetic incidents exist. Demo Mode always returns <ISSUE-KEY>.
+ */
+export function getRovoExampleIssueKey(
+  snapshot: {
+    mode?: WorkspaceMode;
+    isDemoData: boolean;
+    incidents: ReadonlyArray<
+      Pick<WorkspaceIncidentRecord, 'key' | 'isSyntheticDemo'> & {
+        analysis: { matches: ReadonlyArray<unknown> };
+      }
+    >;
+  },
+  activeMode?: WorkspaceMode,
+): string {
+  if (activeMode === 'demo' || snapshot.mode === 'demo' || snapshot.isDemoData) {
+    return '<ISSUE-KEY>';
+  }
+  const liveIncidents = snapshot.incidents.filter((inc) => !inc.isSyntheticDemo);
+  return (
+    liveIncidents.find((inc) => inc.analysis.matches.length > 0)?.key ??
+    liveIncidents[0]?.key ??
+    '<ISSUE-KEY>'
+  );
+}

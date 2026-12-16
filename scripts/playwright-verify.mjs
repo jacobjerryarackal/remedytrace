@@ -380,12 +380,27 @@ async function run() {
     await page.screenshot({ path: assistantShot, fullPage: true });
     results.screenshots.push(assistantShot);
 
-    // F1b) Assistant in Demo Mode must NEVER suggest FIXTURE-* keys for live Jira Ask Rovo prompts
+    // F1b) Switching dynamically from Live Sample to Demo Mode on /rovo AND loading ?mode=demo&route=/rovo must NEVER expose FIXTURE-* or MOBL-* keys
+    await page.getByRole('button', { name: 'Demo Mode' }).click();
+    await page.getByTestId('demo-data-banner').waitFor();
+    await page.getByTestId('rovo-demo-mode-note').waitFor();
+    const switchedAgentText = await page.getByTestId('rovo-agent-section').innerText();
+    if (
+      !switchedAgentText.includes('<ISSUE-KEY>') ||
+      /\b(FIXTURE|MOBL)-\d+\b/i.test(switchedAgentText)
+    ) {
+      throw new Error(`Switching to Demo Mode leaked issue key into Ask Rovo section: ${switchedAgentText}`);
+    }
+
     await page.goto(`${baseUrl}?mode=demo&route=/rovo`, { waitUntil: 'networkidle' });
     await page.getByTestId('rovo-demo-mode-note').waitFor();
+    const demoAgentText = await page.getByTestId('rovo-agent-section').innerText();
     const demoPromptsText = await page.getByTestId('rovo-example-prompts').innerText();
-    if (!demoPromptsText.includes('<ISSUE-KEY>') || /\bFIXTURE-\d+\b/i.test(demoPromptsText)) {
-      throw new Error(`Demo Mode leaked FIXTURE-* key into Ask Rovo prompts: ${demoPromptsText}`);
+    if (
+      !demoPromptsText.includes('<ISSUE-KEY>') ||
+      /\b(FIXTURE|MOBL)-\d+\b/i.test(demoAgentText)
+    ) {
+      throw new Error(`Demo Mode leaked synthetic/live key into Ask Rovo section: ${demoAgentText}`);
     }
     results.assertions.push(
       'Assistant Copy interaction, iframe clipboard fallback, and Demo Mode <ISSUE-KEY> guard verified',

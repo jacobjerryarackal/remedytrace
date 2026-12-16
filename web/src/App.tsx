@@ -158,19 +158,30 @@ export default function App() {
     };
   }, []);
 
+  const latestRequestIdRef = useRef<number>(0);
+
   const loadSnapshot = useCallback(async (targetMode: WorkspaceMode) => {
+    const requestId = ++latestRequestIdRef.current;
     setLoading(true);
     setErrorMessage(null);
     try {
       const next = await fetchWorkspaceSnapshot(targetMode);
+      if (latestRequestIdRef.current !== requestId) {
+        return;
+      }
       setSnapshot(next);
     } catch (err) {
+      if (latestRequestIdRef.current !== requestId) {
+        return;
+      }
       setSnapshot(null);
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to load RemedyTrace workspace.',
       );
     } finally {
-      setLoading(false);
+      if (latestRequestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -208,6 +219,9 @@ export default function App() {
     setSampleError(null);
     setSampleNotice(null);
     setSampleProgress(null);
+    if (nextMode !== mode) {
+      setSnapshot(null);
+    }
     setMode(nextMode);
   };
 
@@ -424,7 +438,9 @@ export default function App() {
     }
   };
 
-  const content = loading && !snapshot ? (
+  const activeSnapshot = snapshot && snapshot.mode === mode ? snapshot : null;
+
+  const content = loading && !activeSnapshot ? (
     <div className="space-y-4" aria-busy="true" aria-label="Loading workspace">
       <div className="h-6 w-64 animate-pulse rounded bg-borderHairline" />
       <div className="h-56 animate-pulse rounded-md border border-borderHairline bg-surface" />
@@ -448,13 +464,13 @@ export default function App() {
         )}
       </div>
     </div>
-  ) : snapshot ? (
+  ) : activeSnapshot ? (
     <Routes>
       <Route
         path="/"
         element={
           <OverviewPage
-            snapshot={snapshot}
+            snapshot={activeSnapshot}
             onModeChange={handleModeChange}
             projects={projects}
             selectedProjectKey={selectedProjectKey}
@@ -466,12 +482,12 @@ export default function App() {
           />
         }
       />
-      <Route path="/incidents" element={<IncidentsPage snapshot={snapshot} />} />
+      <Route path="/incidents" element={<IncidentsPage snapshot={activeSnapshot} />} />
       <Route
         path="/incidents/:issueKey"
         element={
           <IncidentDetailPage
-            snapshot={snapshot}
+            snapshot={activeSnapshot}
             mode={mode}
             selectedProjectKey={selectedProjectKey}
             onRefreshWorkspace={handleRefresh}
@@ -479,13 +495,13 @@ export default function App() {
           />
         }
       />
-      <Route path="/remediation" element={<RemediationPage snapshot={snapshot} />} />
+      <Route path="/remediation" element={<RemediationPage snapshot={activeSnapshot} />} />
       <Route
         path="/connected-context"
         element={
           <ConnectedContextPage
             mode={mode}
-            snapshot={snapshot}
+            snapshot={activeSnapshot}
             selectedProjectKey={selectedProjectKey}
             onSelectProject={setSelectedProjectKey}
             connectedContextController={connectedContextController}
@@ -493,13 +509,13 @@ export default function App() {
         }
       />
       <Route path="/debt" element={<Navigate to="/remediation" replace />} />
-      <Route path="/rovo" element={<RovoAssistantPage snapshot={snapshot} />} />
-      <Route path="/evaluation" element={<EvaluationLabPage snapshot={snapshot} />} />
+      <Route path="/rovo" element={<RovoAssistantPage snapshot={activeSnapshot} mode={mode} />} />
+      <Route path="/evaluation" element={<EvaluationLabPage snapshot={activeSnapshot} />} />
       <Route
         path="*"
         element={
           <OverviewPage
-            snapshot={snapshot}
+            snapshot={activeSnapshot}
             onModeChange={handleModeChange}
             projects={projects}
             selectedProjectKey={selectedProjectKey}
@@ -517,7 +533,7 @@ export default function App() {
   const shell = (
     <AppShell
       mode={mode}
-      snapshot={snapshot}
+      snapshot={activeSnapshot}
       loading={loading}
       onModeChange={handleModeChange}
       onRefresh={handleRefresh}
