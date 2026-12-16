@@ -133,7 +133,7 @@ RemedyTrace applies the following technical safeguards verified in the codebase:
 
 ## 10. User Permissions and Access Controls
 
-- Installing or upgrading RemedyTrace with `read:graph:*` scopes (such as Production **`3.0.0`**, Development **`5.8.0`**, and `main`) requires an **Organization Administrator**; installations omitting Teamwork Graph scopes require only a **Jira Site Administrator**.
+- Installing or upgrading RemedyTrace with `read:graph:*` scopes (such as Production **`3.0.0`**, Development **`5.10.0`**, and `main`) requires an **Organization Administrator**; installations omitting Teamwork Graph scopes require only a **Jira Site Administrator**.
 - All Jira queries, Teamwork Graph queries, and Jira writes honor Jira Cloud project permissions, issue-level security schemes, Atlassian team visibility rules, and workflow restrictions via `api.asUser()`.
 - When a user lacks permission to view a linked issue, modify a Jira issue, or query Teamwork Graph (`HTTP 401`/`403`/`404` or `permission-or-scope-unavailable`), RemedyTrace surfaces explicit permission notices rather than bypassing access controls or fabricating data.
 - Rovo MCP external exposure is controlled per site by your Atlassian Site/Organization Administrator (**Atlassian Administration → Apps → Sites → `<site>` → Connected apps**) and per user via Atlassian OAuth 2.1 consent.
