@@ -1,23 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Check, Copy, GitBranch, Layers, Lock } from 'lucide-react';
-import type { WorkspaceSnapshot } from '@core/workspace-types';
+import {
+  getRovoExampleIssueKey,
+  type WorkspaceMode,
+  type WorkspaceSnapshot,
+} from '@core/workspace-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-export function getRovoExampleIssueKey(
-  snapshot: Pick<WorkspaceSnapshot, 'isDemoData' | 'incidents'>,
-): string {
-  if (snapshot.isDemoData) {
-    return '<ISSUE-KEY>';
-  }
-  return (
-    snapshot.incidents.find((inc) => inc.analysis.matches.length > 0)?.key ??
-    snapshot.incidents[0]?.key ??
-    '<ISSUE-KEY>'
-  );
-}
+export { getRovoExampleIssueKey };
 
-export function RovoAssistantPage({ snapshot }: { snapshot: WorkspaceSnapshot }) {
+export function RovoAssistantPage({
+  snapshot,
+  mode,
+}: {
+  snapshot: WorkspaceSnapshot;
+  mode?: WorkspaceMode;
+}) {
   const { rovoCapabilities } = snapshot;
   const { skill, mcpServer } = rovoCapabilities;
   const readOnlyAgentActions = rovoCapabilities.actions.filter((a) => a.readOnly);
@@ -37,8 +36,9 @@ export function RovoAssistantPage({ snapshot }: { snapshot: WorkspaceSnapshot })
     };
   }, []);
 
-  const exampleIssueKey = getRovoExampleIssueKey(snapshot);
-  const hasLiveIssueKey = exampleIssueKey !== '<ISSUE-KEY>';
+  const isDemoMode = mode === 'demo' || snapshot.mode === 'demo' || snapshot.isDemoData;
+  const exampleIssueKey = getRovoExampleIssueKey(snapshot, mode);
+  const hasLiveIssueKey = !isDemoMode && exampleIssueKey !== '<ISSUE-KEY>';
 
   const scheduleFeedbackReset = (id: string, durationMs = 2500) => {
     if (timeoutRef.current !== null) {
@@ -203,17 +203,17 @@ export function RovoAssistantPage({ snapshot }: { snapshot: WorkspaceSnapshot })
               Overview, Incidents, Remediation, Connected Context, and the Jira Issue Panel continue
               working deterministically without Rovo.
             </p>
-            {snapshot.isDemoData && (
+            {isDemoMode && (
               <p
                 role="note"
                 data-testid="rovo-demo-mode-note"
                 className="mt-2 rounded border border-warnBorder bg-warnBg px-3 py-2 text-warnText"
               >
-                <strong className="font-semibold">Demo Mode active:</strong> Synthetic fixture
-                keys (such as <code className="font-mono">FIXTURE-18</code>) exist only in
-                in-memory Demo Mode and do not exist in your Jira site. Switch to{' '}
-                <strong className="font-medium">Live Jira</strong> and use a real Jira issue key
-                before querying Ask Rovo.
+                <strong className="font-semibold">Demo Mode active:</strong> Synthetic fixture keys
+                exist only in the local RemedyTrace demo sandbox and do not exist as Jira issues.
+                Ask Rovo testing requires <strong className="font-medium">Live Jira mode</strong>{' '}
+                and a real Jira issue key from your site (substitute a real key for{' '}
+                <code className="font-mono">&lt;ISSUE-KEY&gt;</code>).
               </p>
             )}
           </div>

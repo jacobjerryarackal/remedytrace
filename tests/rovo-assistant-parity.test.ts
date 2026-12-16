@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ROVO_AGENT_CAPABILITIES } from '../src/core/workspace-types';
+import { buildDemoWorkspaceSnapshot } from '../src/core/demo-workspace';
+import { getRovoExampleIssueKey, ROVO_AGENT_CAPABILITIES } from '../src/core/workspace-types';
 
 describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
   const manifestPath = path.resolve(__dirname, '../manifest.yml');
@@ -71,8 +72,7 @@ describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
     expect(pageText).toContain('rovo-copy-fallback-notice');
     expect(pageText).toContain('mcp-copy-fallback-notice');
     expect(pageText).toContain('mcp-setup-steps');
-    expect(pageText).toContain('if (snapshot.isDemoData)');
-    expect(pageText).toContain("return '<ISSUE-KEY>'");
+    expect(pageText).toContain('getRovoExampleIssueKey(snapshot, mode)');
     expect(pageText).toContain('clearTimeout(timeoutRef.current)');
     expect(pageText).toContain('tryExecCommandCopy');
     expect(pageText).toContain('aria-label={`Copy prompt: ${prompt.label}`}');
@@ -82,5 +82,46 @@ describe('Phase 6 Assistant View capability parity with manifest.yml', () => {
     expect(pageText).toContain('Excluded from MCP');
     expect(pageText).toContain('confirmed: true');
     expect(overviewText).toContain('judge-orientation-card');
+  });
+
+  test('getRovoExampleIssueKey returns live issue keys in Live Jira mode and strictly <ISSUE-KEY> in Demo Mode', () => {
+    const appText = fs.readFileSync(path.resolve(__dirname, '../web/src/App.tsx'), 'utf8');
+    expect(appText).toContain('snapshot.mode === mode');
+    expect(appText).toContain('latestRequestIdRef');
+    expect(appText).toContain('<RovoAssistantPage snapshot={activeSnapshot} mode={mode}');
+
+    const demoSnapshot = buildDemoWorkspaceSnapshot();
+    expect(demoSnapshot.isDemoData).toBe(true);
+    expect(getRovoExampleIssueKey(demoSnapshot)).toBe('<ISSUE-KEY>');
+    expect(getRovoExampleIssueKey(demoSnapshot, 'demo')).toBe('<ISSUE-KEY>');
+
+    // Simulates a race where a live Jira snapshot containing MOBL-306 is passed while UI mode is demo.
+    const liveSnapshot = {
+      mode: 'live' as const,
+      isDemoData: false,
+      incidents: [
+        {
+          key: 'MOBL-306',
+          isSyntheticDemo: false,
+          analysis: { matches: [{ historicalIncidentKey: 'MOBL-286' }] },
+        },
+      ],
+    };
+    expect(getRovoExampleIssueKey(liveSnapshot, 'live')).toBe('MOBL-306');
+    expect(getRovoExampleIssueKey(liveSnapshot, 'demo')).toBe('<ISSUE-KEY>');
+
+    // Even if mode is live, incidents marked isSyntheticDemo must not be suggested for Jira Ask Rovo.
+    const syntheticLeakSnapshot = {
+      mode: 'live' as const,
+      isDemoData: false,
+      incidents: [
+        {
+          key: 'FIXTURE-17',
+          isSyntheticDemo: true,
+          analysis: { matches: [{ historicalIncidentKey: 'FIXTURE-01' }] },
+        },
+      ],
+    };
+    expect(getRovoExampleIssueKey(syntheticLeakSnapshot, 'live')).toBe('<ISSUE-KEY>');
   });
 });
